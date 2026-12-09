@@ -17,7 +17,8 @@ Design: [docs/design.md](docs/design.md). Decisions: [docs/adr/](docs/adr/).
 
 ## Install
 
-With Homebrew (macOS, Linux):
+With Homebrew (macOS, Linux), from
+[the trellis tap](https://github.com/gAmUssA/homebrew-trellis):
 
 ```sh
 brew install gamussa/trellis/trellis

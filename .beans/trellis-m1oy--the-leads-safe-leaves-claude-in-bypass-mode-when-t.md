@@ -5,8 +5,7 @@ status: todo
 type: bug
 priority: high
 created_at: 2026-12-09T00:52:06Z
-updated_at: 2026-12-09T00:52:26Z
-parent: trellis-a4ck
+updated_at: 2026-12-09T01:26:51Z
 ---
 
 The lead's spawn --safe only leaves out the allow-all flag (launch: ["claude"]). Claude then falls back to the user's own permissions.defaultMode; with bypassPermissions the worker runs with no prompts, so trellis's safe default (ADR 0012) does not hold.
