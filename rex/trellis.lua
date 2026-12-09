@@ -10,7 +10,7 @@
 --   }
 --
 -- then run `rex config reload`. Actions: trellis_board (the fake agent) and
--- trellis_team (agent teams, throwaway projects only). Both open trellis in a
+-- trellis_team (agent teams, in any git project). Both open trellis in a
 -- split for the focused terminal's directory.
 
 local M = {}
@@ -90,7 +90,7 @@ function M.setup(opts)
   rex.action{
     name = "trellis_team",
     title = "trellis: Open Bean Board (teams)",
-    description = "Open trellis where Enter starts an agent team; teams start only in throwaway projects.",
+    description = "Open trellis where Enter starts an agent team in this git project.",
     category = "trellis",
     keywords = "beans board agents team trellis",
     run = function(ctx) open_board(ctx, bin, true) end,

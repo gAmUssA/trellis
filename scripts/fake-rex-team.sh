@@ -2,7 +2,7 @@
 # A stand-in for the Rex team lead (rex-team.sh) for demos: the same commands,
 # flags, stdout JSON and stderr error envelope trellis uses, with
 # scripts/fake-agent.sh as the worker. It never runs a real agent.
-# Usage: fake-rex-team.sh up|spawn|assign|status|retro|down --task T [--repo R] [--role R] [--agent A] [--brief F] [--note F]
+# Usage: fake-rex-team.sh up|spawn|assign|status|retro|down --task T [--repo R] [--role R] [--agent A] [--brief F] [--note F] [--safe]
 # Like the released lead, down answers retro_required after an assignment until retro saves a note,
 # and names the session it leaves open with workers_left.
 # It has no board, so trellis reads openusage itself (ADR 0010's fallback).
@@ -59,6 +59,7 @@ main() {
       --agent) agent=$2; shift 2 ;;
       --brief) brief=$2; shift 2 ;;
       --note) note=$2; shift 2 ;;
+      --safe) shift ;; # the fake agent always asks before acting
       *) fail usage "unknown argument $1" 2 ;;
     esac
   done

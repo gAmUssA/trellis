@@ -98,10 +98,19 @@ runs `down`.
 | `TRELLIS_TEAM_BIN` | coding-policy's `skills/rex-teamlead/rex-team.sh`, from `~/projects/coding-policy` or else its tessl install in `~/.tessl/plugins/gamussa/coding-policy` |
 | `TRELLIS_TEAM_HOME` | `~/.local/state/trellis/rex-team` (trellis's own team state, never a lead's) |
 | `TRELLIS_TEAM_AGENT` | `claude` |
-| `TRELLIS_TEAM_SAFE` | unset: workers start in their agent's allow-all mode, with no approval prompts. `1` passes `--safe`, so the agent asks first and trellis shows the question as NEEDS YOU |
+| `TRELLIS_TEAM_SAFE` | unset: trellis passes `--safe`, so the agent asks before edits and commands and trellis shows each question as NEEDS YOU. `0` starts workers allow-all, with no prompts |
 
-Teams start only in a throwaway project: a `.trellis-throwaway` file at the
-root and its own git repository. Only one team runs at a time. Make one with:
+Teams start in any project inside a git repository: the lead gives the worker
+its own worktree and branch, so your checkout is not touched. Only one team
+runs at a time. The worker's questions show on its card as NEEDS YOU; Enter
+jumps to its tab to answer.
+
+Prompts depend on the agent's own config too. `--safe` only leaves out the
+lead's allow-all flag, so a Claude whose `~/.claude/settings.json` sets
+`permissions.defaultMode` to `bypassPermissions` still runs without prompts.
+Check that setting before starting teams on work you care about.
+
+To try teams on a scratch project first:
 
 ```sh
 scripts/make-team-fixture.sh          # prints {"path": ...}, a fresh git repo outside this one
@@ -194,7 +203,7 @@ check is to run from a Rex pane:
 ```sh
 scripts/demo-live.sh 40 30 && scripts/demo-live.sh 130 36      # fake agent tabs
 scripts/demo-team.sh 40 32 && scripts/demo-team.sh 130 36      # teams, fake lead
-scripts/prove-real-team.sh path/to/rex-team.sh   # one real team, in a throwaway project
+TRELLIS_TEAM_SAFE=0 scripts/prove-real-team.sh path/to/rex-team.sh   # one real team, in a scratch project
 ```
 
 A pass is `{"ok":true,...}` from each run. Each step's screen is saved in

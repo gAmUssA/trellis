@@ -7,8 +7,10 @@
 # the writer worktree, the fixture and the state home it created.
 # Usage: scripts/prove-real-team.sh TEAM_BIN   (inside a Rex pane)
 # Env: TRELLIS_TEAM_AGENT (default claude); START_WAIT (default 240 s);
-#      DONE_WAIT (default 600 s); PROOF_ANSWER=1 answers a worker that blocks
-#      with Enter (for the fake agent's permission prompt).
+#      DONE_WAIT (default 600 s); PROOF_ANSWER (default 1) answers a worker
+#      that blocks with Enter (a permission prompt), at most MAX_ANSWERS
+#      (default 12) times, after checking trellis shows it as needs you; 0
+#      leaves it blocked. TRELLIS_TEAM_SAFE is passed on to trellis when set.
 # Prints one JSON summary; exit 0 when every step held, 1 otherwise, 2 on usage.
 set -euo pipefail
 
@@ -92,6 +94,13 @@ worker_state() {
   printf '%s' "$st" | python3 -c 'import json,sys; r=json.load(sys.stdin)["records"]; print(r[0]["state"] if r else "none")'
 }
 
+# worker_question SESSION BLOCK: the kind and message of the worker's status.
+worker_question() {
+  local st
+  if ! st=$(rexc -s "$1" block call -b "$2" program_status 2>/dev/null); then echo unknown; return 0; fi
+  printf '%s' "$st" | python3 -c 'import json,sys; r=json.load(sys.stdin)["records"]; print("%s: %s" % (r[0].get("kind") or "-", r[0].get("msg") or "") if r else "none")'
+}
+
 # key_names SESSION BLOCK: "NAME:set|unset ..." for the API keys, never values.
 # macOS hides other processes' environments from ps, so: a worker that prints
 # its own key report (the fake) is read from its screen; otherwise a probe tab
@@ -133,6 +142,7 @@ main() {
   # The fake lead's not_ready switch reaches it only through the session's env.
   if [[ -n "${FAKE_TEAM_NOT_READY:-}" ]]; then extra+=(--env "FAKE_TEAM_NOT_READY=$FAKE_TEAM_NOT_READY"); fi
   if [[ -n "${FAKE_TEAM_LEAK_KEY:-}" ]]; then extra+=(--env "FAKE_TEAM_LEAK_KEY=$FAKE_TEAM_LEAK_KEY"); fi
+  if [[ -n "${TRELLIS_TEAM_SAFE:-}" ]]; then extra+=(--env "TRELLIS_TEAM_SAFE=$TRELLIS_TEAM_SAFE"); fi
   created=$(rexc session new "trellis-proof-$$" --json --cwd "$FIXTURE" \
     --env "TRELLIS_TEAM_BIN=$TEAM_BIN" --env "TRELLIS_TEAM_HOME=$TEAM_HOME" \
     --env "TRELLIS_TEAM_AGENT=${TRELLIS_TEAM_AGENT:-claude}" ${extra[@]+"${extra[@]}"} -- \
@@ -200,11 +210,24 @@ main() {
   focused=$(rexc api call -s "$session" session.view | python3 -c 'import json,sys; d=json.load(sys.stdin); w=[w for w in d["windows"] if w["window_id"]==d["active_window_id"]][0]; print(w["focused_block_id"])')
   [[ "$focused" == "$worker" ]] || { echo "Enter did not focus the worker ($focused != $worker)" >&2; exit 1; }
 
-  local state="" i
+  local state="" i answers=0 first_question="none"
   for ((i = 0; i < ${DONE_WAIT:-600}; i++)); do
     state=$(worker_state "$session" "$worker")
     if [[ "$state" == "done" ]]; then break; fi
-    if [[ "$state" == "blocked" && "${PROOF_ANSWER:-0}" == 1 ]]; then rexc -s "$session" send -b "$worker" $'\r'; fi
+    if [[ "$state" == "blocked" && "${PROOF_ANSWER:-1}" == 1 ]]; then
+      if ((answers >= ${MAX_ANSWERS:-12})); then
+        echo "the worker asked more than ${MAX_ANSWERS:-12} questions; see $out/proof-prompt*.txt" >&2
+        exit 1
+      fi
+      if ((answers == 0)); then
+        first_question=$(worker_question "$session" "$worker")
+        rexc -s "$session" capture -b "$worker" >"$out/proof-prompt-worker.txt"
+        wait_any proof-prompt 15 "prov  needs you" >/dev/null
+      fi
+      rexc -s "$session" send -b "$worker" $'\r'
+      answers=$((answers + 1))
+      wait_s 2
+    fi
     wait_s 1
   done
   capture proof-finished
@@ -230,8 +253,8 @@ main() {
     echo "X X left the team session $session up" >&2
     exit 1
   fi
-  python3 -c 'import json,sys; print(json.dumps({"ok": True, "team_bin": sys.argv[1], "resumed_after_dialog": sys.argv[2] == "true", "worker_keys": sys.argv[3], "final_state": sys.argv[4], "notes_md": sys.argv[5], "retro_saved_on_close": sys.argv[6] == "true", "status_block": "matches the worker" if sys.argv[7] != "absent" else "absent", "captures": "docs/captures/proof-*"}))' \
-    "$TEAM_BIN" "$resumed" "$keys" "$state" "$notes" "$retro" "$status_block"
+  python3 -c 'import json,sys; print(json.dumps({"ok": True, "team_bin": sys.argv[1], "resumed_after_dialog": sys.argv[2] == "true", "worker_keys": sys.argv[3], "final_state": sys.argv[4], "notes_md": sys.argv[5], "retro_saved_on_close": sys.argv[6] == "true", "status_block": "matches the worker" if sys.argv[7] != "absent" else "absent", "prompts_answered": int(sys.argv[8]), "first_prompt": sys.argv[9], "captures": "docs/captures/proof-*"}))' \
+    "$TEAM_BIN" "$resumed" "$keys" "$state" "$notes" "$retro" "$status_block" "$answers" "$first_question"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
