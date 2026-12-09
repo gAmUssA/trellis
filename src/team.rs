@@ -316,10 +316,11 @@ impl CliTeam {
     }
 }
 
-/// SIGKILL every process in the group `pgid` leads. A failure leaves the
+/// SIGKILL every process in the group `pgid` leads (`--` so procps kill
+/// reads the negative id as a group). A failure leaves the
 /// lead itself to `Child::kill`, so it is reported, not fatal.
 fn kill_group(pgid: u32) {
-    match Command::new("kill").args(["-KILL", &format!("-{pgid}")]).status() {
+    match Command::new("kill").args(["-KILL", "--", &format!("-{pgid}")]).status() {
         Ok(s) if s.success() => {}
         Ok(s) => eprintln!("trellis: kill -KILL -{pgid} exited {s}; the lead's children may still run"),
         Err(e) => eprintln!("trellis: could not run kill for the lead's process group {pgid}: {e}"),
