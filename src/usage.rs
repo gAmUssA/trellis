@@ -4,6 +4,8 @@
 //! its expiry is unknown, never free capacity.
 
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -64,6 +66,8 @@ pub enum Source {
     Openusage,
     /// `openusage`, after the lead's board failed with this code.
     OpenusageAfterLead(String),
+    /// No answer: the read ran past its deadline or stopped without one.
+    Unanswered,
 }
 
 /// Strip label for an account id: the part before `@`, with `cursor` shown
@@ -290,6 +294,67 @@ pub fn read(bin: &str) -> Usage {
     }
 }
 
+/// Runs usage reads on a thread of their own, one at a time, so a reader
+/// that hangs never stalls the screen. A read still running past its
+/// deadline reports usage as unknown; trellis starts no second read until
+/// the first one ends.
+#[derive(Default)]
+pub struct Poller {
+    rx: Option<mpsc::Receiver<Usage>>,
+    started: Option<Instant>,
+    timed_out: bool,
+}
+
+impl Poller {
+    /// Start `read` unless a read is already running. False when one is.
+    pub fn start(&mut self, now: Instant, read: impl FnOnce() -> Usage + Send + 'static) -> bool {
+        if self.rx.is_some() {
+            return false;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // The poller may be gone by the time a slow read ends.
+            let _ = tx.send(read());
+        });
+        self.rx = Some(rx);
+        self.started = Some(now);
+        self.timed_out = false;
+        true
+    }
+
+    /// The finished reading, or, once per read, unknown usage when it has
+    /// run past `deadline`. None while a read is in time or none runs.
+    pub fn poll(&mut self, now: Instant, deadline: Duration) -> Option<Usage> {
+        let rx = self.rx.as_ref()?;
+        match rx.try_recv() {
+            Ok(usage) => {
+                self.rx = None;
+                Some(usage)
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.rx = None;
+                Some(Usage {
+                    providers: vec![],
+                    error: Some("usage read stopped without an answer".into()),
+                    source: Source::Unanswered,
+                })
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                let late = self.started.is_some_and(|t| now.duration_since(t) >= deadline);
+                if late && !self.timed_out {
+                    self.timed_out = true;
+                    return Some(Usage {
+                        providers: vec![],
+                        error: Some(format!("usage read took over {} s", deadline.as_secs())),
+                        source: Source::Unanswered,
+                    });
+                }
+                None
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,6 +365,50 @@ mod tests {
         let json =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/openusage.json")).unwrap();
         parse(&json).unwrap()
+    }
+
+    #[test]
+    fn a_reading_arrives_from_its_thread_and_only_one_runs_at_a_time() {
+        let mut poller = Poller::default();
+        let t0 = Instant::now();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        assert!(poller.start(t0, move || {
+            go_rx.recv().unwrap();
+            Usage {
+                error: Some("finished".into()),
+                ..Usage::default()
+            }
+        }));
+        assert!(!poller.start(t0, Usage::default), "a second read waits for the first");
+        assert_eq!(poller.poll(t0, Duration::from_secs(20)), None, "still running, in time");
+        go_tx.send(()).unwrap();
+        let got = (0..200).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            poller.poll(t0, Duration::from_secs(20))
+        });
+        assert_eq!(got.and_then(|u| u.error).as_deref(), Some("finished"));
+        assert!(poller.start(t0, Usage::default), "free again once the reading is in");
+    }
+
+    #[test]
+    fn a_read_past_its_deadline_reports_unknown_once_and_blocks_a_second_read() {
+        let mut poller = Poller::default();
+        let t0 = Instant::now();
+        let (_hold, wait) = mpsc::channel::<()>();
+        poller.start(t0, move || {
+            let _ = wait.recv();
+            Usage::default()
+        });
+        let deadline = Duration::from_secs(20);
+        let late = poller.poll(t0 + deadline, deadline).expect("a late read reports");
+        assert!(late.providers.is_empty(), "late is unknown, never free");
+        assert_eq!(late.error.as_deref(), Some("usage read took over 20 s"));
+        assert_eq!(late.source, Source::Unanswered);
+        assert_eq!(poller.poll(t0 + deadline * 2, deadline), None, "reported once");
+        assert!(
+            !poller.start(t0 + deadline * 2, Usage::default),
+            "no pile of hung reads"
+        );
     }
 
     #[test]

@@ -39,6 +39,8 @@ const POLL: Duration = Duration::from_secs(1);
 const INTRO: Duration = Duration::from_millis(700);
 /// How often trellis re-reads `openusage` (which only reads its own cache).
 const USAGE_EVERY: Duration = Duration::from_secs(60);
+/// How long a usage read may run before the strip says usage is unknown.
+const USAGE_DEADLINE: Duration = Duration::from_secs(20);
 /// How often trellis retries the Rex event stream after it ends.
 const RETRY: Duration = Duration::from_secs(10);
 
@@ -201,24 +203,46 @@ fn run(
     let mut intro: Option<Instant> = None;
     let usage_bin = std::env::var("TRELLIS_OPENUSAGE_BIN").unwrap_or_else(|_| "openusage".into());
     let mut last_usage: Option<Instant> = None;
+    // Usage is read off the UI loop: a lead or openusage that hangs must not
+    // freeze the screen.
+    let mut usage_reads = trellis::usage::Poller::default();
     loop {
         let now = now_epoch();
         if last_usage.is_none_or(|t| t.elapsed() >= USAGE_EVERY) {
-            last_usage = Some(Instant::now());
-            let usage = match &team {
-                Some(cfg) => trellis::usage::read_via_lead(cfg.lead.as_ref(), &usage_bin),
-                None => trellis::usage::read(&usage_bin),
+            let bin = usage_bin.clone();
+            let started = match &team {
+                Some(cfg) => {
+                    let lead = cfg.lead.clone();
+                    usage_reads.start(Instant::now(), move || {
+                        trellis::usage::read_via_lead(lead.as_ref(), &bin)
+                    })
+                }
+                None => usage_reads.start(Instant::now(), move || trellis::usage::read(&bin)),
             };
+            if started {
+                last_usage = Some(Instant::now());
+            }
+        }
+        if let Some(usage) = usage_reads.poll(Instant::now(), USAGE_DEADLINE) {
             let was = app.usage.as_ref().map(|u| u.source.clone());
-            if team.is_some() && was.as_ref() != Some(&usage.source) {
-                let (mark, text) = match &usage.source {
-                    trellis::usage::Source::OpenusageAfterLead(code) => (
+            if was.as_ref() != Some(&usage.source) {
+                let line = match &usage.source {
+                    trellis::usage::Source::OpenusageAfterLead(code) => Some((
                         trellis::app::Mark::Error,
                         format!("usage: team board failed ({code}), read openusage"),
-                    ),
-                    _ => (trellis::app::Mark::Idle, "usage: from the team board".to_string()),
+                    )),
+                    trellis::usage::Source::Unanswered => Some((
+                        trellis::app::Mark::Error,
+                        format!("usage unknown: {}", usage.error.as_deref().unwrap_or("no answer")),
+                    )),
+                    trellis::usage::Source::Lead if team.is_some() => {
+                        Some((trellis::app::Mark::Idle, "usage: from the team board".to_string()))
+                    }
+                    _ => None,
                 };
-                app.log(now, mark, "", text);
+                if let Some((mark, text)) = line {
+                    app.log(now, mark, "", text);
+                }
             }
             app.usage = Some(usage);
         }
