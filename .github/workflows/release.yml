@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  # A dry run builds and packages every target without publishing anything.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,8 +23,13 @@ jobs:
         id: version
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
           cargo_version=$(sed -nE 's/^version = "([^"]+)"$/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "Dry run of $cargo_version: build and package only."
+            echo "version=$cargo_version" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag="${GITHUB_REF_NAME#v}"
           if [ "$tag" != "$cargo_version" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $cargo_version. Bump Cargo.toml first, or tag v$cargo_version."
             exit 1
@@ -62,6 +69,7 @@ jobs:
 
   release:
     needs: [check, build]
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -90,6 +98,7 @@ jobs:
 
   bump-tap:
     needs: [check, release]
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     concurrency:
       group: bump-homebrew-trellis

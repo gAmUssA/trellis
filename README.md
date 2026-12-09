@@ -1,3 +1,5 @@
+<img src="docs/images/icon.png" alt="trellis icon: a green lattice with a bean vine climbing it" width="96" align="right">
+
 # trellis
 
 [![CI](https://github.com/gAmUssA/trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/gAmUssA/trellis/actions/workflows/ci.yml)
