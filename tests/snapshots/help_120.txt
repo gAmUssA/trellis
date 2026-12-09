@@ -5,21 +5,21 @@
   2                      │ 9                    │ 1                    │ 1                    │ 3
 
   BOARD, BY STATUS                                                                               16 beans · 1 scrapped
-  ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████
-  ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████
-  ■ in progress   ■ up next   ■ blocked ┌ KEYS ────────────────────────────────┐
-                                        │ ↑ ↓  k j  move                       │
-  ┌ BOARD ──────────────────────────────│ g G       first / last               │AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                P│ ^u ^d     half page                  │none yet · ⏎ on a bean starts one    │
-  │  ■ IN PROGRESS  2                   │ Tab ⇧Tab  next / prev section        │─────────────────────────────────────┘
-  │ ▌◆ demo-m1a0  Milestone 1: read-…  h│ Enter     start agent or jump to it  │EVENTS ──────────────────────────────┐
-  │  ✦ demo-f3c0  Sections grouped b…  n│ n         next agent that needs you  │quiet so far                         │
-  │  ■ UP NEXT  9                       │ z         show / hide done           │                                     │
-  │  ✖ demo-b4d0  Board flickers on …  c│ r         reload now                 │                                     │
-  │  • demo-t5e0  Snapshot tests at …  h│ q         quit                       │                                     │
-  │  • demo-t6f0  Narrow layout drop…  n└ any key closes ──────────────────────┘                                     │
-  │  • demo-w3n0  Odd priority is ke…  someday                        9d    │ │                                      │
-  │  • demo-u2m0  日本語のタイトルで…  normal                        11d    │ │                                      │
+  ██████████████████████████████████████┌ KEYS ────────────────────────────────┐██████████████████████████████████████
+  ██████████████████████████████████████│ ↑ ↓  k j  move                       │██████████████████████████████████████
+  ■ in progress   ■ up next   ■ blocked │ g G       first / last               │
+                                        │ ^u ^d     half page                  │
+  ┌ BOARD ──────────────────────────────│ Tab ⇧Tab  next / prev section        │AGENTS ──────────────────────────────┐
+  │    BEAN       TITLE                P│ Enter     start agent or jump to it  │none yet · ⏎ on a bean starts one    │
+  │  ■ IN PROGRESS  2                   │ n         next agent that needs you  │─────────────────────────────────────┘
+  │ ▌◆ demo-m1a0  Milestone 1: read-…  h│ z         show / hide done           │EVENTS ──────────────────────────────┐
+  │  ✦ demo-f3c0  Sections grouped b…  n│ 1-6       only that section; again:  │quiet so far                         │
+  │  ■ UP NEXT  9                       │ 0  Esc    all sections               │                                     │
+  │  ✖ demo-b4d0  Board flickers on …  c│ click     a count tile: only its sec │                                     │
+  │  • demo-t5e0  Snapshot tests at …  h│ X X       close the bean's agent     │                                     │
+  │  • demo-t6f0  Narrow layout drop…  n│ r         reload now                 │                                     │
+  │  • demo-w3n0  Odd priority is ke…  s│ q         quit                       │                                     │
+  │  • demo-u2m0  日本語のタイトルで…  n└ any key closes ──────────────────────┘                                     │
   │  • demo-t0j0  Jump to an agent t…  normal              ↑ e2b0     2w    │ │                                      │
   │  ◇ demo-e2b0  Agent dispatch fro…  normal                         2w    │ │                                      │
   │  • demo-t7g0  A very long title …  low                            2w    │ │                                      │

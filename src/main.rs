@@ -58,6 +58,27 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Turn mouse reporting on or off. A failure only costs clicks, so it is
+/// reported and trellis carries on.
+fn set_mouse(on: bool) {
+    use ratatui::crossterm::{
+        event::{DisableMouseCapture, EnableMouseCapture},
+        execute,
+    };
+    let mut out = std::io::stdout();
+    let done = if on {
+        execute!(out, EnableMouseCapture)
+    } else {
+        execute!(out, DisableMouseCapture)
+    };
+    if let Err(e) = done {
+        eprintln!(
+            "trellis: could not switch mouse reporting {}: {e}",
+            if on { "on" } else { "off" }
+        );
+    }
+}
+
 /// Team settings from the environment, for `--team`.
 fn team_cfg() -> TeamCfg {
     let env_path = |name: &str, default: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(default);
@@ -114,7 +135,16 @@ fn main() -> ExitCode {
     }
 
     let mut terminal = ratatui::init();
+    // Clicks on the count tiles filter the board. A panic must give the mouse
+    // back too, or the shell receives mouse reports as text.
+    let restore_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        set_mouse(false);
+        restore_hook(info);
+    }));
+    set_mouse(true);
     let result = run(&mut terminal, &dir, team.then(team_cfg), select);
+    set_mouse(false);
     ratatui::restore();
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -263,10 +293,14 @@ fn run(
             Duration::from_millis(250)
         };
         if event::poll(tick)?
-            && let Event::Key(key) = event::read()?
+            && let Some(command) = match event::read()? {
+                Event::Key(key) => Some(app.on_key(key)),
+                Event::Mouse(mouse) => Some(app.on_mouse(mouse)),
+                _ => None,
+            }
         {
             let now = now_epoch();
-            match app.on_key(key) {
+            match command {
                 Some(Command::Quit) => return Ok(()),
                 Some(Command::Reload) if source.is_none() => {
                     (app, source) = open(dir);

@@ -209,8 +209,21 @@ pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
     if let Some(usage) = app.usage.as_ref().filter(|_| roomy) {
         top.push(usage_strip(app, usage, wide, w, now));
     }
+    let mut tiles = vec![];
     if ready && roomy && !app.board.is_empty() {
-        top.extend(count_strip(app, wide, w));
+        let (lines, hits) = count_strip(app, wide, w);
+        let row = top.len() as u16;
+        tiles = hits
+            .into_iter()
+            .map(|(x, width, kind)| crate::app::TileHit {
+                x: inner.x + x as u16,
+                y: area.y + row,
+                width: width as u16,
+                height: 2,
+                kind,
+            })
+            .collect();
+        top.extend(lines);
         if wide {
             top.push(Line::raw(""));
             let total: usize = counts(app).iter().map(|(_, _, n, _)| n).sum();
@@ -230,6 +243,8 @@ pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
         top.push(Line::raw(""));
     }
     let top_h = (top.len() as u16).min(area.height);
+    tiles.retain(|h| h.y + h.height <= area.y + top_h);
+    app.tiles = tiles;
     frame.render_widget(Paragraph::new(top), Rect { height: top_h, ..inner });
 
     let foot_h: u16 = if area.height > top_h + 1 { 1 } else { 0 };
@@ -317,15 +332,24 @@ fn header(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
 }
 
 /// Two lines: labels over animated counts, columns split by thin rules.
-fn count_strip(app: &App, wide: bool, w: usize) -> Vec<Line<'static>> {
+/// Also returns each tile's columns (offset, width) for clicks. With a
+/// filter set, its tile is underlined and the others dimmed.
+fn count_strip(app: &App, wide: bool, w: usize) -> (Vec<Line<'static>>, Vec<(usize, usize, SectionKind)>) {
     let t = &app.theme;
+    let filter = app.selection.filter;
     let items: Vec<_> = counts(app)
         .into_iter()
-        .filter(|(_, _, n, k)| *n > 0 || matches!(k, SectionKind::InProgress | SectionKind::UpNext | SectionKind::Done))
+        .filter(|(_, _, n, k)| {
+            *n > 0
+                || filter == Some(*k)
+                || matches!(k, SectionKind::InProgress | SectionKind::UpNext | SectionKind::Done)
+        })
         .collect();
     let col = (w / items.len().max(1)).max(6);
     let mut labels = vec![];
     let mut values = vec![];
+    let mut hits = vec![];
+    let mut x = 0;
     for (i, (long, short, n, kind)) in items.iter().enumerate() {
         let sep = if i == 0 {
             ""
@@ -336,17 +360,33 @@ fn count_strip(app: &App, wide: bool, w: usize) -> Vec<Line<'static>> {
         };
         let label = if wide { *long } else { *short };
         let shown = (*n as f32 * ease(app.anim)).round() as usize;
-        let value_style = match kind {
+        let active = filter == Some(*kind);
+        let dim = filter.is_some() && !active;
+        let mut label_style = Style::new().fg(t.section(*kind));
+        let mut value_style = match kind {
             SectionKind::NeedsYou => Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
             _ => t.strong(),
         };
+        if active {
+            label_style = label_style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
+        } else if dim {
+            label_style = label_style.add_modifier(Modifier::DIM);
+            value_style = t.dimmed();
+        }
         let cell = col.saturating_sub(sep.width());
+        let marked = if active && label.width() + 2 <= cell {
+            format!("{label} ▾")
+        } else {
+            label.to_string()
+        };
         labels.push(Span::styled(sep.to_string(), t.faintly()));
-        labels.push(Span::styled(fit(label, cell), Style::new().fg(t.section(*kind))));
+        labels.push(Span::styled(fit(&marked, cell), label_style));
         values.push(Span::styled(sep.to_string(), t.faintly()));
         values.push(Span::styled(fit(&shown.to_string(), cell), value_style));
+        hits.push((x + sep.width(), cell, *kind));
+        x += col;
     }
-    vec![Line::from(labels), Line::from(values)]
+    (vec![Line::from(labels), Line::from(values)], hits)
 }
 
 /// The board as one bar: a segment per section, sized by bean count.
@@ -477,6 +517,21 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
         let text = format!("refresh failed {} ago: {msg}", format_age(*at, now));
         return Line::from(Span::styled(truncate(&text, w), Style::new().fg(t.warn)));
     }
+    if let Some(kind) = app.selection.filter.filter(|_| app.load == Load::Ready) {
+        let name = counts(app)
+            .into_iter()
+            .find(|(_, _, _, k)| *k == kind)
+            .map_or("", |(long, _, _, _)| long);
+        let text = if wide {
+            format!(
+                "showing {} only · click its tile again or 0 to show all",
+                name.to_lowercase()
+            )
+        } else {
+            format!("{} only · 0 all", name.to_lowercase())
+        };
+        return Line::from(Span::styled(truncate(&text, w), Style::new().fg(t.accent)));
+    }
     let keys: &[(&str, &str)] = match (&app.load, wide) {
         (Load::Ready, true) => &[
             ("↑↓", "select"),
@@ -606,6 +661,10 @@ fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
         ("Enter", "start agent or jump to it"),
         ("n", "next agent that needs you"),
         ("z", "show / hide done"),
+        ("1-6", "only that section; again: all"),
+        ("0  Esc", "all sections"),
+        ("click", "a count tile: only its section"),
+        ("X X", "close the bean's agent"),
         ("r", "reload now"),
         ("q", "quit"),
     ];
@@ -807,12 +866,16 @@ fn card_agent<'a>(app: &'a App, id: &str, starting: &'a Agent) -> Option<&'a Age
 fn narrow_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
     let t = &app.theme;
     let starting = Agent::default();
-    let show_done = app.selection.show_done;
+    let filter = app.selection.filter;
+    let show_done = app.selection.show_done || filter == Some(SectionKind::Done);
     let selected = app.selection.selected.as_deref();
     let mut rows = vec![];
     for section in &app.board.sections {
         let n = section.cards.len();
-        if n == 0 && section.kind != SectionKind::UpNext {
+        if filter.is_some_and(|f| f != section.kind) {
+            continue;
+        }
+        if n == 0 && section.kind != SectionKind::UpNext && filter != Some(section.kind) {
             continue;
         }
         if !rows.is_empty() {
@@ -985,13 +1048,17 @@ fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     };
     let ctx = RowCtx { t: &t, c: &c, w, now };
 
-    let show_done = app.selection.show_done;
+    let filter = app.selection.filter;
+    let show_done = app.selection.show_done || filter == Some(SectionKind::Done);
     let selected = app.selection.selected.clone();
     let starting = Agent::default();
     let mut rows = vec![];
     for section in &app.board.sections {
         let n = section.cards.len();
-        if n == 0 && section.kind != SectionKind::UpNext {
+        if filter.is_some_and(|f| f != section.kind) {
+            continue;
+        }
+        if n == 0 && section.kind != SectionKind::UpNext && filter != Some(section.kind) {
             continue;
         }
         rows.push(Row {
