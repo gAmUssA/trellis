@@ -671,13 +671,16 @@ mod tests {
             .run_within(&["status", "--task", "tr-demo-a"], DEADLINE)
             .unwrap_err();
         let took = started.elapsed();
+        // Running means listed and not a zombie: a killed orphan stays a
+        // zombie until init reaps it, which on Linux can lag the kill.
         let alive = |file: &str| {
             let pid = std::fs::read_to_string(lead.home.join(file)).unwrap();
-            Command::new("kill")
-                .args(["-0", pid.trim()])
-                .status()
-                .unwrap()
-                .success()
+            let ps = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+            !stat.is_empty() && !stat.starts_with('Z')
         };
         let (lead_alive, child_alive) = (alive("pid"), alive("child"));
         std::fs::remove_dir_all(&lead.home).unwrap();
