@@ -163,6 +163,9 @@ require("trellis").setup{ bin = os.getenv("HOME") .. "/src/trellis/target/releas
 
 ## Develop
 
+trellis tracks its own work with beans: `trellis .` from the checkout opens
+its board, and `AGENTS.md` tells coding agents how to use it.
+
 ```sh
 cargo test                                   # unit, contract, snapshot and script tests
 cargo clippy --all-targets -- -D warnings
