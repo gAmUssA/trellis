@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches Cargo.toml
+        id: version
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version=$(sed -nE 's/^version = "([^"]+)"$/\1/p' Cargo.toml | head -1)
+          if [ "$tag" != "$cargo_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $cargo_version. Bump Cargo.toml first, or tag v$cargo_version."
+            exit 1
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+          - target: x86_64-apple-darwin
+            os: macos-15
+          # The oldest supported Ubuntu, so the binaries need the oldest glibc.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package
+        run: scripts/package.sh "${{ needs.check.outputs.version }}" "${{ matrix.target }}" "target/${{ matrix.target }}/release/trellis" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trellis-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          archives=(trellis-v"$VERSION"-*.tar.gz)
+          if [ "${#archives[@]}" -ne 4 ]; then
+            echo "::error::Expected 4 archives, found: ${archives[*]}"
+            exit 1
+          fi
+          shasum -a 256 trellis-v"$VERSION"-*.tar.gz > "trellis-v${VERSION}-checksums.txt"
+          cat "trellis-v${VERSION}-checksums.txt"
+          gh release create "$GITHUB_REF_NAME" --title "trellis $VERSION" --generate-notes --verify-tag \
+            trellis-v"$VERSION"-*.tar.gz "trellis-v${VERSION}-checksums.txt"
+
+  bump-tap:
+    needs: [check, release]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: bump-homebrew-trellis
+      cancel-in-progress: false
+    steps:
+      # A fine-grained token with Contents read and write on gAmUssA/homebrew-trellis only.
+      - name: Do we have a tap token?
+        id: token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$TAP_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No HOMEBREW_TAP_TOKEN secret: the Homebrew formula was NOT updated and still installs the previous release. Add the secret and rerun this job."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          repository: gAmUssA/homebrew-trellis
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      # From the published checksums, so the formula describes the bytes users download.
+      - name: Write and push the formula
+        if: steps.token.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          sums="$RUNNER_TEMP/checksums.txt"
+          gh release download "$GITHUB_REF_NAME" --pattern "trellis-v${VERSION}-checksums.txt" --output "$sums"
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          formula=Formula/trellis.rb
+          mkdir -p Formula
+          for attempt in 1 2 3 4 5; do
+            current=""
+            if [ -f "$formula" ]; then
+              current=$(sed -nE 's/^  version "([^"]+)"$/\1/p' "$formula")
+            fi
+            newest=$(printf '%s\n%s\n' "$VERSION" "${current:-0.0.0}" | sort -V | tail -1)
+            if [ -n "$current" ] && [ "$current" != "$VERSION" ] && [ "$newest" = "$current" ]; then
+              echo "::notice::The tap carries $current, newer than $VERSION. Leaving it alone."
+              exit 0
+            fi
+            ../scripts/formula.sh "$VERSION" "$sums" > "$formula"
+            git add "$formula"
+            if git diff --cached --quiet; then
+              echo "The tap already carries $VERSION."
+              exit 0
+            fi
+            git commit -q -m "trellis $VERSION"
+            if git push origin HEAD; then
+              exit 0
+            fi
+            echo "Push rejected (attempt $attempt); refetching the tap."
+            git fetch -q origin
+            git reset -q --hard "origin/$(git rev-parse --abbrev-ref HEAD)"
+          done
+          echo "::error::Could not push the formula after 5 attempts."
+          exit 1

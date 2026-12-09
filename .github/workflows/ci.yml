@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Raise by hand when beans releases, in a change of its own.
+  BEANS_VERSION: 0.4.2
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Shellcheck
+        run: shellcheck scripts/*.sh
+
+  test:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            beans: Linux_x86_64
+          - os: macos-15
+            beans: Darwin_arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install beans ${{ env.BEANS_VERSION }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/hmans/beans/releases/download/v${BEANS_VERSION}"
+          archive="beans_${{ matrix.beans }}.tar.gz"
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/beans_${BEANS_VERSION}_checksums.txt"
+          grep " ${archive}\$" "beans_${BEANS_VERSION}_checksums.txt" | shasum -a 256 -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$archive" -C "$HOME/.local/bin" beans
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install lua (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q lua5.4
+          command -v lua || sudo ln -s "$(command -v lua5.4)" /usr/local/bin/lua
+      - name: Install lua (macOS)
+        if: runner.os == 'macOS'
+        run: command -v lua || brew install lua
+      - name: Test
+        run: |
+          set -euo pipefail
+          beans version
+          cargo test 2>&1 | tee test.log
+          # A run that executes nothing is a failure, whatever the exit code.
+          total=$(awk '/^test result:/ {s += $4} END {print s + 0}' test.log)
+          echo "tests passed: $total"
+          [ "$total" -ge 100 ]

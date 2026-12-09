@@ -6,3 +6,5 @@
 /.playwright-mcp
 /notes
 /docs/captures
+# The global gitignore drops .github; this repo needs its workflows.
+!/.github/
