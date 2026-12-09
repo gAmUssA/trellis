@@ -1,0 +1,40 @@
+ BEANS / sample                  ● LIVE
+ ──────────────────────────────────────
+ DOING   NEXT   BLOCK  DRAFT  DONE
+ 2       9      1      1      3
+ ██████████████████████████████████████
+
+ ■ IN PROGRESS ────────────────────── 2
+ ▌◆ Milestone 1: read-only board
+ ▌  m1a0 · milestone · ! · 6d
+  ✦ Sections grouped by what to do ne…
+    f3c0 · feature · 9h
+
+ ■ UP NEXT ────────────────────────── 9
+  ✖ Board flickers on refresh
+    b4d0 · bug · !! · 7h
+  • Snapshot tests at 40 and 120 colu…
+    t5e0 · task · ! · 1d
+  • Narrow layout drops the project p…
+    t6f0 · task · 5d
+  • Odd priority is kept
+    w3n0 · task · someday · 9d
+  • 日本語のタイトルで幅を確認する
+    u2m0 · task · 11d
+  • Jump to an agent tab when blocked
+    t0j0 · task · 2w
+  ◇ Agent dispatch from a card
+    e2b0 · epic · 2w
+  • A very long title that keeps goin…
+    t7g0 · task · 2w
+  • Several projects in one pane
+    t8h0 · task · 9w
+
+ ■ BLOCKED ────────────────────────── 1
+  ✦ Enter dispatches agent work
+    f9i0 · feature · ⛓ t5e0 · 2w
+
+ ■ DRAFT ──────────────────────────── 1
+  ✦ Usage strip from openusage
+    d1l0 · feature · 22h
+ refresh failed 12s ago: beans: disk o…

@@ -1,0 +1,226 @@
+# trellis
+
+[![CI](https://github.com/gAmUssA/trellis/actions/workflows/ci.yml/badge.svg)](https://github.com/gAmUssA/trellis/actions/workflows/ci.yml)
+
+A terminal board for a [beans](https://github.com/hmans/beans) project, made
+to run in a [Rex](https://www.superlogical.com/rex) pane, phone-narrow (40
+columns) or desktop-wide. It groups beans by what to do next, starts agent
+work from a bean (a fake agent, or a real agent team through the Rex team
+lead), follows each agent's live status, and shows how much of each agent
+subscription is used.
+
+![trellis at 130 columns: the board grouped into in progress and up next, with the agents and events panels](docs/images/trellis-130.png)
+
+Design: [docs/design.md](docs/design.md). Decisions: [docs/adr/](docs/adr/).
+
+## Install
+
+With Homebrew (macOS, Linux):
+
+```sh
+brew install gamussa/trellis/trellis
+brew install --cask hmans/beans/beans     # macOS; on Linux take beans from its releases
+```
+
+From source, with Rust 1.88 or later (https://rustup.rs):
+
+```sh
+git clone https://github.com/gAmUssA/trellis && cd trellis
+cargo build --release                     # the binary is target/release/trellis
+```
+
+Needs:
+
+- beans 0.4 or later on PATH (https://github.com/hmans/beans)
+- Rex (https://www.superlogical.com/rex) to start agents; the board itself
+  works in any terminal
+- Optional: `openusage` on PATH for the usage strip
+  (https://github.com/robinebers/openusage)
+
+## Quick start
+
+```sh
+trellis ~/src/my-project      # any beans project; trellis only reads it
+trellis                       # the beans project around the current directory
+```
+
+From a source checkout, `./target/release/trellis tests/fixtures/sample` opens
+the demo project. Quit with `q`. trellis never writes `.beans/`.
+
+trellis draws a truecolor dashboard when the terminal supports it (Rex does);
+`TRELLIS_THEME=ansi` uses the terminal's own colours instead (ADR 0006).
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `↑` `↓` / `k` `j` | move |
+| `g` / `G` | first / last card |
+| `Ctrl-u` / `Ctrl-d`, `PgUp` / `PgDn` | half / full page |
+| `Tab` / `Shift-Tab` | next / previous section |
+| `Enter` | start agent work for the bean; again: jump to it |
+| `n` | select the next bean whose agent needs you and focus it |
+| `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays) |
+| `z` | show or hide done |
+| `r` | reload now (also retries after an error) |
+| `?` | key help |
+| `q`, `Ctrl-c` | quit |
+
+The board reloads by itself within a second of any bean file changing.
+`--select BEAN_ID` starts with that bean selected.
+
+## Agents
+
+Run trellis inside a Rex pane to start agents. By default Enter opens a tab
+labelled `trellis:<bean id>` running `fake-agent.sh` (from `scripts/`, or
+`share/trellis/` when installed), a stand-in that
+calls no model and writes nothing (ADR 0003). Enter again jumps to it. Every
+program trellis launches runs without the six API-key variables, so agents
+use subscriptions. Done, draft and blocked beans, milestones and epics are
+refused with a reason in the footer.
+
+The agent slot follows the agent's own status (Rex program status, OSC 7501):
+`◐` working, `⚑` waiting on you, `✗` failed, `✓` done, `·` idle, `◌` no status
+yet. Beans whose agent waits or failed move to NEEDS YOU at the top, with the
+agent's question on the card. From 110 columns an AGENTS and EVENTS panel
+sits beside the board.
+
+### Teams
+
+`trellis --team` makes Enter start an agent team through the Rex team lead
+(ADR 0007): `up`, then `spawn --role dev`, then `assign` with a brief made
+from the bean. The team opens in its own Rex session. The card follows the
+worker; Enter again focuses it and switches the app to that session; `X X`
+runs `down`.
+
+| Variable | Default |
+|---|---|
+| `TRELLIS_TEAM_BIN` | coding-policy's `skills/rex-teamlead/rex-team.sh`, from `~/projects/coding-policy` or else its tessl install in `~/.tessl/plugins/gamussa/coding-policy` |
+| `TRELLIS_TEAM_HOME` | `~/.local/state/trellis/rex-team` (trellis's own team state, never a lead's) |
+| `TRELLIS_TEAM_AGENT` | `claude` |
+| `TRELLIS_TEAM_SAFE` | unset: workers start in their agent's allow-all mode, with no approval prompts. `1` passes `--safe`, so the agent asks first and trellis shows the question as NEEDS YOU |
+
+Teams start only in a throwaway project: a `.trellis-throwaway` file at the
+root and its own git repository. Only one team runs at a time. Make one with:
+
+```sh
+scripts/make-team-fixture.sh          # prints {"path": ...}, a fresh git repo outside this one
+```
+
+If the worker stops at a startup dialog (trusting the worktree), the card
+moves to NEEDS YOU. Answer the dialog in its tab, then press Enter on the card
+again and trellis sends the brief.
+
+### Usage strip
+
+The line under the header shows each agent subscription's most used limit,
+such as `claude █····· 19% wk`. A figure that is stale, expired or missing
+shows as `?`, never as free capacity. trellis re-reads it every minute;
+`openusage` itself never refreshes or signs in.
+
+With `--team` the figures come from the team lead's `rex-team.sh board`
+(coding-policy 2.5.0 or later), one per agent kind, such as `agy ? stale`. If
+the lead has no board, trellis reads `openusage` itself and says so in
+EVENTS. Without `--team` it always reads `openusage` (ADR 0008, ADR 0010).
+
+## Open trellis from Rex
+
+`rex/trellis.lua` adds two palette actions, `trellis_board` and
+`trellis_team`. Each opens trellis in a split beside the focused terminal,
+for its directory. trellis never edits your Rex config: add these lines to
+`~/.config/rex/init.lua` yourself, then run `rex config reload`.
+
+Installed with Homebrew, the Lua file is in `$(brew --prefix)/share/trellis`
+(`/opt/homebrew/share/trellis` on Apple Silicon):
+
+```lua
+package.path = package.path .. ";/opt/homebrew/share/trellis/?.lua"
+require("trellis").setup{
+  bin = "/opt/homebrew/bin/trellis",
+  key = "ctrl+space>b",   -- optional: a key for trellis_board
+}
+```
+
+From a source checkout, point both at the checkout instead:
+
+```lua
+package.path = package.path .. ";" .. os.getenv("HOME") .. "/src/trellis/rex/?.lua"
+require("trellis").setup{ bin = os.getenv("HOME") .. "/src/trellis/target/release/trellis" }
+```
+
+`rex config check rex/example-init.lua` shows what it loads.
+
+## Develop
+
+```sh
+cargo test                                   # unit, contract, snapshot and script tests
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+shellcheck scripts/*.sh
+```
+
+- `cargo test` needs `beans` and `lua` on PATH. The contract tests run the
+  real beans CLI against `tests/fixtures/sample`; the Lua tests load
+  `rex/trellis.lua`.
+- Snapshots live in `tests/snapshots/`. After an intended UI change, run
+  `TRELLIS_UPDATE_SNAPSHOTS=1 cargo test` and review the diff before committing.
+  The same variable re-records `tests/fixtures/sample.json` from the real CLI.
+- `scripts/make-fixture.sh` regenerates the fixture projects.
+- `scripts/capture.sh NAME COLS ROWS [--keys KEYS] -- COMMAND...` runs a
+  command in a temporary Rex session of exactly that size and saves
+  `docs/captures/NAME.html` and `.txt`.
+
+## Platform-bound tests
+
+Rex is a desktop app that CI runners cannot host, so these run only on a
+machine with Rex, by hand:
+
+- `cargo test -- --include-ignored`, which adds the one test that loads
+  `rex/example-init.lua` through `rex config check` (a pass: 2 actions, 1
+  binding, no errors);
+
+- `scripts/capture.sh`, `scripts/demo-live.sh`, `scripts/demo-team.sh` and
+  `scripts/prove-real-team.sh`;
+- the `CliRex` calls in `src/rex.rs` (`rex run`, `session.list_blocks`,
+  `session.focus_block`, `client.perform session.select`, `program_status`,
+  `rex events --all`), and `CliTeam` against a real team lead;
+- the terminal loop in `src/main.rs`.
+
+Their deterministic parts are unit-tested: argv building, JSON and event
+parsing on output recorded from a real Rex (`tests/fixtures/rex/`), the team
+lead's JSON and error envelope, and all board, app and view logic. The manual
+check is to run from a Rex pane:
+
+```sh
+scripts/demo-live.sh 40 30 && scripts/demo-live.sh 130 36      # fake agent tabs
+scripts/demo-team.sh 40 32 && scripts/demo-team.sh 130 36      # teams, fake lead
+scripts/prove-real-team.sh path/to/rex-team.sh   # one real team, in a throwaway project
+```
+
+A pass is `{"ok":true,...}` from each run. Each step's screen is saved in
+`docs/captures/` (not committed). Every demo runs in a Rex session of its own and closes what
+it opened.
+
+## Dependencies
+
+Pinned in `Cargo.toml` and `Cargo.lock` (committed): ratatui 0.30.2 (with its
+crossterm 0.29), serde 1, serde_json 1, unicode-width 0.2.3. Dependabot
+proposes cargo and GitHub Actions updates monthly
+(`.github/dependabot.yml`). CI pins beans to the version in
+`.github/workflows/ci.yml` (`BEANS_VERSION`); raise it there by hand when beans
+releases, in a change of its own.
+
+## Releases
+
+Push a tag `vX.Y.Z` matching `Cargo.toml`'s version. The release workflow
+builds macOS and Linux binaries, publishes them with checksums on the GitHub
+release, and writes the Homebrew formula to
+[gAmUssA/homebrew-trellis](https://github.com/gAmUssA/homebrew-trellis)
+(`scripts/formula.sh`). That last step needs the `HOMEBREW_TAP_TOKEN` secret:
+a fine-grained token with Contents read and write on the tap repo only.
+Without it the release still publishes and the job warns that the tap was
+not updated.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

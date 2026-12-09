@@ -1,0 +1,30 @@
+
+  BEANS  /  sample · ~/projects/demo                                                                            ● LIVE
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  NEEDS YOU          │ IN PROGRESS      │ UP NEXT          │ BLOCKED          │ DRAFT            │ DONE
+  2                  │ 1                │ 8                │ 1                │ 1                │ 3
+
+  BOARD, BY STATUS                                                                               16 beans · 1 scrapped
+  ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████
+  ████████████████████████████████████████████████████████████████████████████████████████████████████████████████████
+  ■ needs you   ■ in progress   ■ up next   ■ blocked   ■ draft   ■ done
+
+  ┌ BOARD ──────────────────────────────────────────────────────────────────┐ ┌ AGENTS ──────────────────────────────┐
+  │    BEAN       TITLE                PRIORITY  BLOCKED   PARENT    AGE    │ │ ✗ b4d0  failed                       │
+  │  ■ NEEDS YOU  2                                                         │ │ ⚑ f3c0  needs you Allow edits for d… │
+  │  ✖ demo-b4d0  Board fli…  ✗ fail…  critical            ↑ m1a0     7h ✗  │ │ ◐ t5e0  working   Editing            │
+  │  ✦ demo-f3c0  Sections …  ⚑ Allo…  normal              ↑ m1a0    10h ⚑  │ │ ✓ t6f0  done      Finished           │
+  │  ■ IN PROGRESS  1                                                       │ │ ◌ t7g0  no status                    │
+  │ ▌◆ demo-m1a0  Milestone 1: read-…  high                           6d    │ │ · u2m0  idle                         │
+  │  ■ UP NEXT  8                                                           │ └──────────────────────────────────────┘
+  │  • demo-t5e0  Snapshot tests at …  high                ↑ m1a0     1d ◐  │ ┌ EVENTS ──────────────────────────────┐
+  │  • demo-t6f0  Narrow layout drop…  normal                         5d ✓  │ │ quiet so far                         │
+  │  • demo-w3n0  Odd priority is ke…  someday                        9d    │ │                                      │
+  │  • demo-u2m0  日本語のタイトルで…  normal                        11d ·  │ │                                      │
+  │  • demo-t0j0  Jump to an agent t…  normal              ↑ e2b0     2w    │ │                                      │
+  │  ◇ demo-e2b0  Agent dispatch fro…  normal                         2w    │ │                                      │
+  │  • demo-t7g0  A very long title …  low                            2w ◌  │ │                                      │
+  │  • demo-t8h0  Several projects i…  deferred                       9w    │ │                                      │
+  └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
+
+  ↑↓ select    ⏎ start/jump    n next waiting    ⇥ section    z show done    r refresh    ? keys    q quit    07:00:00

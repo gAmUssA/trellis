@@ -1,0 +1,40 @@
+ BEANS / sample                 ● ERROR
+ ──────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┌ CAN'T LOAD BEANS ────────────────┐
+  │ beans CLI not found (beans).     │
+  │ Install beans 0.4 or later and   │
+  │ put it on PATH, then press r.    │
+  └──────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ r retry  q quit

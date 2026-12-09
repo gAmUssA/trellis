@@ -1,0 +1,384 @@
+//! Snapshot tests of the rendered board at 40 and 120 columns, on the
+//! recorded fixture project and a fixed clock.
+
+mod common;
+
+use common::{NOW, assert_snapshot, fixture, render_text};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use trellis::app::App;
+use trellis::source::{Project, SourceError, parse_beans};
+
+const NARROW: (u16, u16) = (40, 40);
+const WIDE: (u16, u16) = (120, 30);
+
+fn project() -> Project {
+    Project::discover(&fixture("sample")).unwrap()
+}
+
+fn loaded() -> App {
+    let json = std::fs::read_to_string(fixture("sample.json")).unwrap();
+    let mut app = App::new(&project());
+    app.project_path = "~/projects/demo".into();
+    app.apply_load(parse_beans(&json), NOW - 2);
+    app
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn both(name: &str, app: &mut App) {
+    assert_snapshot(&format!("{name}_40"), &render_text(app, NARROW.0, NARROW.1));
+    assert_snapshot(&format!("{name}_120"), &render_text(app, WIDE.0, WIDE.1));
+}
+
+#[test]
+fn board() {
+    both("board", &mut loaded());
+}
+
+#[test]
+fn board_with_done_expanded_and_last_card_selected() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('z'));
+    press(&mut app, KeyCode::Char('G'));
+    both("board_done", &mut app);
+}
+
+#[test]
+fn narrow_board_scrolls_to_keep_the_selection_visible() {
+    let mut app = loaded();
+    for _ in 0..9 {
+        press(&mut app, KeyCode::Down);
+    }
+    assert_snapshot("scrolled_40x16", &render_text(&mut app, 40, 16));
+}
+
+#[test]
+fn loading() {
+    let mut app = App::new(&project());
+    app.project_path = "~/projects/demo".into();
+    both("loading", &mut app);
+}
+
+#[test]
+fn empty_project() {
+    let mut app = App::new(&Project::discover(&fixture("empty")).unwrap());
+    app.project_path = "~/projects/empty".into();
+    app.apply_load(Ok(vec![]), NOW);
+    both("empty", &mut app);
+}
+
+#[test]
+fn no_project_error() {
+    let err = SourceError::NoProject {
+        dir: "/Users/me/notes".into(),
+    };
+    let mut app = App::without_project("~/notes", err);
+    both("no_project", &mut app);
+}
+
+#[test]
+fn beans_missing_error() {
+    let mut app = App::new(&project());
+    app.project_path = "~/projects/demo".into();
+    app.apply_load(Err(SourceError::NotInstalled { bin: "beans".into() }), NOW);
+    both("beans_missing", &mut app);
+}
+
+#[test]
+fn refresh_failure_keeps_the_board() {
+    let mut app = loaded();
+    app.apply_load(
+        Err(SourceError::Failed {
+            message: "beans: disk on fire".into(),
+        }),
+        NOW - 12,
+    );
+    both("refresh_failed", &mut app);
+}
+
+#[test]
+fn help_overlay() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('?'));
+    both("help", &mut app);
+}
+
+#[test]
+fn too_narrow() {
+    assert_snapshot("too_narrow_24", &render_text(&mut loaded(), 24, 6));
+}
+
+#[test]
+fn agent_slots_and_a_dispatch_notice() {
+    use std::collections::HashMap;
+    use trellis::dispatch::Outcome;
+    let mut app = loaded();
+    app.set_agents(
+        Ok(HashMap::from([(
+            "demo-f3c0".to_string(),
+            trellis::app::Agent::new("block:1"),
+        )])),
+        NOW,
+    );
+    app.apply_outcome(
+        "demo-t5e0",
+        Outcome::Started {
+            block_id: "block:2".into(),
+            warning: None,
+        },
+        NOW,
+    );
+    both("agents", &mut app);
+}
+
+#[test]
+fn refused_dispatch_notice() {
+    let mut app = loaded();
+    app.apply_outcome(
+        "demo-c4o0",
+        trellis::dispatch::Outcome::Refused("c4o0 is done; nothing to start.".into()),
+        NOW,
+    );
+    assert_snapshot("refused_40x12", &render_text(&mut app, 40, 12));
+}
+
+fn agent(block: &str, state: &str, kind: Option<&str>, msg: Option<&str>) -> trellis::app::Agent {
+    use trellis::status::{AgentState, ProgramStatus};
+    let mut a = trellis::app::Agent::new(block);
+    a.records.insert(
+        String::new(),
+        ProgramStatus {
+            state: AgentState::parse(state),
+            kind: kind.map(String::from),
+            msg: msg.map(String::from),
+            app: Some("fake-agent".into()),
+            updated_at: NOW - 30,
+        },
+    );
+    a
+}
+
+#[test]
+fn live_agent_status_and_needs_you() {
+    use std::collections::HashMap;
+    let mut app = loaded();
+    app.set_agents(
+        Ok(HashMap::from([
+            (
+                "demo-f3c0".to_string(),
+                agent(
+                    "block:1",
+                    "blocked",
+                    Some("permission"),
+                    Some("Allow edits for demo-f3c0?"),
+                ),
+            ),
+            (
+                "demo-t5e0".to_string(),
+                agent("block:2", "working", None, Some("Editing")),
+            ),
+            (
+                "demo-t6f0".to_string(),
+                agent("block:3", "done", None, Some("Finished")),
+            ),
+            ("demo-b4d0".to_string(), agent("block:4", "error", None, None)),
+            ("demo-u2m0".to_string(), agent("block:5", "idle", None, None)),
+            ("demo-t7g0".to_string(), trellis::app::Agent::new("block:6")),
+        ])),
+        NOW,
+    );
+    both("live", &mut app);
+}
+
+/// Render and return the buffer, for tests that check styles and cells.
+fn buffer(app: &mut App, w: u16, h: u16) -> ratatui::buffer::Buffer {
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    t.draw(|f| trellis::ui::render(f, app, NOW)).unwrap();
+    t.backend().buffer().clone()
+}
+
+/// Row index and text of the first rendered line containing `needle`.
+fn row_with(text: &str, needle: &str) -> (usize, String) {
+    text.lines()
+        .enumerate()
+        .find(|(_, l)| l.contains(needle))
+        .map(|(i, l)| (i, l.to_string()))
+        .unwrap()
+}
+
+#[test]
+fn long_project_path_gives_way_in_the_wide_header() {
+    let mut app = loaded();
+    app.project_path = format!("~/projects/{}/sample", "very-long-folder/".repeat(8));
+    let text = render_text(&mut app, 120, 30);
+    let (_, header) = row_with(&text, "BEANS");
+    assert!(header.ends_with("● LIVE"), "{header}");
+    assert!(header.contains(" · …"), "{header}");
+}
+
+#[test]
+fn selected_card_has_the_accent_bar_a_raised_background_and_bold_text() {
+    use ratatui::style::Modifier;
+    let theme = trellis::theme::Theme::rich();
+    let mut app = loaded();
+    let text = render_text(&mut app, 40, 30);
+    let buf = buffer(&mut app, 40, 30);
+    let (y, _) = row_with(&text, "Milestone 1");
+    let y = y as u16;
+    assert_eq!(buf[(1, y)].symbol(), "▌");
+    assert_eq!(buf[(1, y)].fg, theme.accent);
+    assert_eq!(buf[(5, y)].bg, theme.sel_bg);
+    assert!(buf[(5, y)].modifier.contains(Modifier::BOLD));
+    let (other, _) = row_with(&text, "Sections grouped");
+    assert_eq!(buf[(1, other as u16)].symbol(), " ", "the next card is not selected");
+    assert_eq!(buf[(5, other as u16)].bg, theme.bg);
+}
+
+#[test]
+fn the_canvas_is_painted_and_ansi_theme_leaves_it_to_the_terminal() {
+    let mut app = loaded();
+    let buf = buffer(&mut app, 40, 10);
+    assert_eq!(buf[(0, 0)].bg, trellis::theme::Theme::rich().bg);
+    app.theme = trellis::theme::Theme::ansi();
+    let buf = buffer(&mut app, 40, 10);
+    assert_eq!(buf[(0, 0)].bg, ratatui::style::Color::Reset);
+}
+
+#[test]
+fn wide_titles_take_the_blocker_column_when_nothing_is_blocked() {
+    let shown = |app: &mut App| {
+        let (_, row) = row_with(&render_text(app, 120, 30), "demo-t7g0");
+        let title = "A very long title that keeps going well past any sensible width";
+        (1..=title.len()).rev().find(|&n| row.contains(&title[..n])).unwrap()
+    };
+    let with_blockers = shown(&mut loaded());
+    let json = std::fs::read_to_string(fixture("sample.json")).unwrap();
+    let beans: Vec<_> = parse_beans(&json)
+        .unwrap()
+        .into_iter()
+        .filter(|b| b.blocked_by.is_empty() && b.id != "demo-w3n0")
+        .collect();
+    let mut app = App::new(&project());
+    app.apply_load(Ok(beans), NOW);
+    assert_eq!(
+        shown(&mut app),
+        with_blockers + 10,
+        "the 10-column blocker column goes to the title"
+    );
+}
+
+#[test]
+fn working_spinner_turns_each_second() {
+    use std::collections::HashMap;
+    let mut app = loaded();
+    app.set_agents(
+        Ok(HashMap::from([(
+            "demo-f3c0".to_string(),
+            agent("block:1", "working", None, None),
+        )])),
+        NOW,
+    );
+    let frames: Vec<char> = (0..4)
+        .map(|i| {
+            let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 30)).unwrap();
+            t.draw(|f| trellis::ui::render(f, &mut app, NOW + i)).unwrap();
+            let text = common::buffer_text(t.backend().buffer());
+            let (_, row) = row_with(&text, "f3c0 ·");
+            row.trim_end().chars().last().unwrap()
+        })
+        .collect();
+    let mut sorted = frames.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 4, "four distinct frames: {frames:?}");
+}
+
+#[test]
+fn header_dot_says_live_until_checks_stop() {
+    let header = |app: &mut App| row_with(&render_text(app, 40, 6), "BEANS").1;
+    let mut app = loaded();
+    assert!(header(&mut app).ends_with("● LIVE"));
+    app.loaded_at = Some(NOW - 40);
+    assert!(
+        header(&mut app).ends_with("● STALE 40s"),
+        "no check for 40 s reads as stale"
+    );
+    app.confirm_fresh(NOW);
+    assert!(header(&mut app).ends_with("● LIVE"));
+    app.apply_load(
+        Err(SourceError::Failed {
+            message: "beans: x".into(),
+        }),
+        NOW,
+    );
+    app.confirm_fresh(NOW + 30);
+    assert_eq!(app.loaded_at, Some(NOW), "a failing refresh is not confirmed fresh");
+}
+
+#[test]
+fn counts_and_bar_grow_in_during_the_intro() {
+    let mut app = loaded();
+    app.anim = 0.0;
+    let start = render_text(&mut app, 120, 30);
+    assert!(!start.contains('█'), "the bar starts empty");
+    let (_, values) = row_with(&start, "0");
+    assert!(!values.contains('9'), "counts start at zero: {values}");
+    app.anim = 1.0;
+    let end = render_text(&mut app, 120, 30);
+    assert!(end.contains('█'));
+}
+
+#[test]
+fn a_long_project_name_never_pushes_out_the_status_dot() {
+    let mut app = loaded();
+    app.project_name = "trellis-fixture-20261208-031301-with-more".into();
+    let (_, header) = row_with(&render_text(&mut app, 40, 10), "BEANS");
+    assert!(header.ends_with("● LIVE"), "{header}");
+    assert!(header.contains('…'), "{header}");
+}
+
+#[test]
+fn usage_strip_shows_known_figures_and_marks_stale_ones_unknown() {
+    let json = std::fs::read_to_string(fixture("openusage.json")).unwrap();
+    let mut app = loaded();
+    app.usage = Some(trellis::usage::Usage {
+        providers: trellis::usage::parse(&json).unwrap(),
+        error: None,
+        source: trellis::usage::Source::Openusage,
+    });
+    both("usage", &mut app);
+    let text = render_text(&mut app, 130, 30);
+    let (_, strip) = row_with(&text, "USAGE");
+    assert!(strip.contains("claude █····· 19% wk"), "{strip}");
+    assert!(
+        strip.contains("gemini ? stale"),
+        "stale is unknown, never free: {strip}"
+    );
+}
+
+#[test]
+fn usage_strip_shows_the_lead_s_readings_and_why_one_is_unknown() {
+    let json = std::fs::read_to_string(fixture("rex-team/board.json")).unwrap();
+    let mut app = loaded();
+    app.usage = Some(trellis::usage::Usage {
+        providers: trellis::usage::parse_board(&json).unwrap(),
+        error: None,
+        source: trellis::usage::Source::Lead,
+    });
+    let (_, strip) = row_with(&render_text(&mut app, 130, 30), "USAGE");
+    assert!(strip.contains("agy ? stale"), "{strip}");
+    assert!(strip.contains("claude █····· 22% wk"), "{strip}");
+    assert!(!strip.contains(" pi "), "pi runs locally and has no usage: {strip}");
+    let (_, narrow) = row_with(&render_text(&mut app, 40, 30), "USE");
+    assert!(narrow.contains("agy ? · claude 22%"), "{narrow}");
+}
+
+#[test]
+fn usage_strip_says_unknown_when_openusage_is_missing() {
+    let mut app = loaded();
+    app.usage = Some(trellis::usage::read("/nonexistent/openusage"));
+    let (_, strip) = row_with(&render_text(&mut app, 40, 30), "USE");
+    assert_eq!(strip.trim_end(), " USE unknown · openusage not found");
+}

@@ -1,0 +1,716 @@
+//! Agent teams through the Rex team lead CLI (`rex-team.sh`, ADR 0007).
+//! trellis calls `up`, `spawn`, `assign`, `status` and `down`, reads one JSON
+//! object from stdout, and the `{"error":{"code","message"}}` envelope from
+//! stderr on failure. It keeps the ids those calls return, never labels.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Deserialize;
+
+use crate::dispatch::STRIPPED_KEYS;
+
+/// Prefix of every task trellis creates; it never touches another task.
+pub const TASK_PREFIX: &str = "tr-";
+
+/// A project must carry this file at its root before trellis starts a team
+/// in it: teams run real agents, so only throwaway fixtures qualify for now.
+pub const THROWAWAY_MARKER: &str = ".trellis-throwaway";
+
+/// The role trellis seats and briefs.
+pub const ROLE: &str = "dev";
+
+/// The rex-team task id for a bean: `tr-<bean id>`, if it fits the team
+/// lead's `[a-z][a-z0-9-]{0,30}`.
+pub fn task_id(bean_id: &str) -> Option<String> {
+    let task = format!("{TASK_PREFIX}{bean_id}");
+    let ok = task.len() <= 31
+        && task
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    ok.then_some(task)
+}
+
+/// The bean a trellis task id stands for.
+pub fn bean_of_task(task: &str) -> Option<&str> {
+    task.strip_prefix(TASK_PREFIX).filter(|b| !b.is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TeamError {
+    NotInstalled {
+        bin: String,
+    },
+    /// The team lead answered with its error envelope.
+    Failed {
+        code: String,
+        message: String,
+    },
+    BadOutput {
+        detail: String,
+    },
+}
+
+impl TeamError {
+    pub fn code(&self) -> &str {
+        match self {
+            Self::NotInstalled { .. } => "not_installed",
+            Self::Failed { code, .. } => code,
+            Self::BadOutput { .. } => "bad_output",
+        }
+    }
+}
+
+impl fmt::Display for TeamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInstalled { bin } => {
+                write!(
+                    f,
+                    "team lead not found at {bin}. Set TRELLIS_TEAM_BIN to rex-team.sh, then press Enter again."
+                )
+            }
+            Self::Failed { code, message } => write!(f, "team lead {code}: {message}"),
+            Self::BadOutput { detail } => write!(f, "team lead returned output trellis cannot read ({detail})."),
+        }
+    }
+}
+
+impl std::error::Error for TeamError {}
+
+/// `down`'s result. Leads before 2.6.0 name neither field.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+pub struct DownOut {
+    /// The task's session, which `down` leaves open.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Workers the lead still records, such as a checkout it could not remove.
+    #[serde(default)]
+    pub workers_left: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UpOut {
+    pub task: String,
+    pub session: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SpawnOut {
+    pub block: String,
+    #[serde(default)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WorkerOut {
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Coming to `status` in the team lead; absent in older versions.
+    #[serde(default)]
+    pub block: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StatusOut {
+    pub task: String,
+    pub session: String,
+    #[serde(default)]
+    pub workers: BTreeMap<String, WorkerOut>,
+}
+
+pub trait TeamLead: Send + Sync {
+    fn up(&self, task: &str, repo: &Path) -> Result<UpOut, TeamError>;
+    fn spawn(&self, task: &str, role: &str, agent: &str) -> Result<SpawnOut, TeamError>;
+    fn assign(&self, task: &str, role: &str, brief: &Path) -> Result<(), TeamError>;
+    fn status(&self, task: &str) -> Result<StatusOut, TeamError>;
+    fn down(&self, task: &str) -> Result<DownOut, TeamError>;
+    /// Save a retrospective note; `down` refuses (`retro_required`) without one
+    /// after the latest assignment.
+    fn retro(&self, task: &str, note: &Path) -> Result<(), TeamError>;
+    /// Task ids the team lead holds state for under its home.
+    fn tasks(&self) -> Vec<String>;
+    /// The lead's `board` JSON, which carries live agent usage. A lead
+    /// without one answers `unsupported`, and trellis reads openusage itself.
+    fn board(&self) -> Result<String, TeamError> {
+        Err(TeamError::Failed {
+            code: "unsupported".into(),
+            message: "this team lead has no board".into(),
+        })
+    }
+}
+
+pub fn parse_json<T: for<'de> Deserialize<'de>>(stdout: &str) -> Result<T, TeamError> {
+    serde_json::from_str(stdout.trim()).map_err(|e| TeamError::BadOutput { detail: e.to_string() })
+}
+
+/// Read the team lead's stderr envelope; anything else becomes a generic failure.
+pub fn parse_error(stderr: &str, exit: Option<i32>) -> TeamError {
+    #[derive(Deserialize)]
+    struct Envelope {
+        error: Inner,
+    }
+    #[derive(Deserialize)]
+    struct Inner {
+        code: String,
+        message: String,
+    }
+    let last = stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    match serde_json::from_str::<Envelope>(last) {
+        Ok(e) => TeamError::Failed {
+            code: e.error.code,
+            message: e.error.message,
+        },
+        Err(_) => TeamError::Failed {
+            code: format!("exit_{}", exit.map_or("signal".to_string(), |c| c.to_string())),
+            message: if last.is_empty() {
+                "no message".into()
+            } else {
+                last.chars().take(200).collect()
+            },
+        },
+    }
+}
+
+/// The real team lead, run as a CLI with its own state home.
+pub struct CliTeam {
+    pub bin: PathBuf,
+    /// `REX_TEAM_HOME` for every call, so trellis's tasks never mix with a
+    /// lead's own rounds.
+    pub home: PathBuf,
+    /// `REX_TEAM_OPENUSAGE_BIN` for the lead's usage readings; unset leaves
+    /// the lead's own default.
+    pub openusage: Option<PathBuf>,
+    /// Spawn workers with `--safe`: the agent keeps its approval prompts,
+    /// which trellis shows as needs you. Off, the lead starts it allow-all.
+    pub safe: bool,
+}
+
+/// Where the team lead usually is, under `home`: a coding-policy checkout,
+/// then its tessl install.
+pub const LEAD_PLACES: [&str; 2] = [
+    "projects/coding-policy/skills/rex-teamlead/rex-team.sh",
+    ".tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh",
+];
+
+/// The team lead to run when `TRELLIS_TEAM_BIN` is unset: the first of
+/// [`LEAD_PLACES`] that exists, else the tessl install's path, which then
+/// fails as not installed with a message naming it.
+pub fn default_lead(home: &Path) -> PathBuf {
+    LEAD_PLACES
+        .iter()
+        .map(|p| home.join(p))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| home.join(LEAD_PLACES[1]))
+}
+
+/// Whether an on/off setting such as `TRELLIS_TEAM_SAFE` is on: set, not
+/// empty and not `0`.
+pub fn flag_on(value: Option<&str>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+impl CliTeam {
+    fn run(&self, args: &[&str]) -> Result<String, TeamError> {
+        let mut cmd = Command::new(&self.bin);
+        cmd.args(args).env("REX_TEAM_HOME", &self.home);
+        if let Some(bin) = &self.openusage {
+            cmd.env("REX_TEAM_OPENUSAGE_BIN", bin);
+        }
+        for key in STRIPPED_KEYS {
+            cmd.env_remove(key);
+        }
+        let out = cmd.output().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => TeamError::NotInstalled {
+                bin: self.bin.display().to_string(),
+            },
+            _ => TeamError::Failed {
+                code: "spawn_failed".into(),
+                message: e.to_string(),
+            },
+        })?;
+        if !out.status.success() {
+            return Err(parse_error(&String::from_utf8_lossy(&out.stderr), out.status.code()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+impl TeamLead for CliTeam {
+    fn up(&self, task: &str, repo: &Path) -> Result<UpOut, TeamError> {
+        parse_json(&self.run(&["up", "--task", task, "--repo", &repo.to_string_lossy()])?)
+    }
+
+    fn spawn(&self, task: &str, role: &str, agent: &str) -> Result<SpawnOut, TeamError> {
+        let mut args = vec!["spawn", "--task", task, "--role", role, "--agent", agent];
+        if self.safe {
+            args.push("--safe");
+        }
+        parse_json(&self.run(&args)?)
+    }
+
+    fn assign(&self, task: &str, role: &str, brief: &Path) -> Result<(), TeamError> {
+        self.run(&[
+            "assign",
+            "--task",
+            task,
+            "--role",
+            role,
+            "--brief",
+            &brief.to_string_lossy(),
+        ])
+        .map(|_| ())
+    }
+
+    fn status(&self, task: &str) -> Result<StatusOut, TeamError> {
+        parse_json(&self.run(&["status", "--task", task])?)
+    }
+
+    fn down(&self, task: &str) -> Result<DownOut, TeamError> {
+        if !task.starts_with(TASK_PREFIX) {
+            return Err(TeamError::Failed {
+                code: "not_trellis".into(),
+                message: format!("{task} is not a trellis task"),
+            });
+        }
+        parse_json(&self.run(&["down", "--task", task])?)
+    }
+
+    fn retro(&self, task: &str, note: &Path) -> Result<(), TeamError> {
+        if !task.starts_with(TASK_PREFIX) {
+            return Err(TeamError::Failed {
+                code: "not_trellis".into(),
+                message: format!("{task} is not a trellis task"),
+            });
+        }
+        self.run(&["retro", "--task", task, "--note", &note.to_string_lossy()])
+            .map(|_| ())
+    }
+
+    fn tasks(&self) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir(&self.home) else {
+            return vec![];
+        };
+        let mut out: Vec<String> = dir
+            .flatten()
+            .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from))
+            .filter(|t| t.starts_with(TASK_PREFIX))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn board(&self) -> Result<String, TeamError> {
+        self.run(&["board"])
+    }
+}
+
+/// What trellis briefs the developer with: the bean, and the team lead's
+/// developer rules. The lead appends its own delivery section.
+pub fn brief(task: &str, bean_id: &str, title: &str, body: &str) -> String {
+    let body = body.trim();
+    let body = if body.is_empty() {
+        "(The bean has no description.)"
+    } else {
+        body
+    };
+    format!(
+        "# Brief — developer\n\n\
+         You are the developer on task `{task}` in a Rex team round started from trellis. \
+         Your current directory is your worktree; work only here.\n\n\
+         ## Task\n\n\
+         Work on bean `{bean_id}`: {title}\n\n\
+         {body}\n\n\
+         ## Rules\n\n\
+         - Work only inside this worktree; run no git command against any other checkout.\n\
+         - Follow the repository's own rules (`CLAUDE.md`, `AGENTS.md`, `rules/`) for code, tests and commits.\n\
+         - Commit on your branch. Do not push, open a pull request, or merge.\n\
+         - No AI attribution in commits: no `Co-Authored-By`, `Claude-Session` or `Generated with` trailers.\n\
+         - Do not create, move or remove worktrees, and do not dispatch subagents.\n\n\
+         ## Report\n\n\
+         - The candidate commit: `git rev-parse HEAD`.\n\
+         - Each test or check you ran, with its command and result.\n\
+         - Every decision you made on your own, and anything you could not do.\n"
+    )
+}
+
+/// The retrospective trellis saves when the operator closes a team that the
+/// lead will not `down` without one: facts only, no invented lessons.
+pub fn closing_note(task: &str, bean_id: &str, title: &str, state: &str) -> String {
+    format!(
+        "# Retrospective — {task}\n\n\
+         Closed from trellis at the operator's request (X X twice after the lead asked for a retrospective).\n\n\
+         - Bean: `{bean_id}` — {title}\n\
+         - Worker's last reported state: {state}\n\
+         - No lessons were recorded; the worker's own report holds the details.\n"
+    )
+}
+
+/// Why a project may not host a team, if it may not.
+pub fn project_refusal(root: &Path) -> Option<String> {
+    if !root.join(THROWAWAY_MARKER).is_file() {
+        return Some(format!(
+            "Teams run real agents, so trellis starts them only in throwaway projects (a {THROWAWAY_MARKER} file at the root). Use scripts/make-team-fixture.sh for one."
+        ));
+    }
+    if !root.join(".git").exists() {
+        return Some("The team lead needs a git repository; run git init in the project first.".into());
+    }
+    None
+}
+
+/// The result of starting a team in the background.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Started {
+    /// The worker is seated and briefed.
+    Ready {
+        task: String,
+        session: String,
+        block: String,
+    },
+    /// `up` worked but the worker is not usable yet (a startup dialog, or a
+    /// failed brief): the team exists and needs the user.
+    Partial {
+        task: String,
+        session: String,
+        block: Option<String>,
+        error: TeamError,
+    },
+    /// Nothing was created.
+    Failed { error: TeamError },
+}
+
+/// `up`, `spawn`, write the brief, `assign`: the whole start, run off the UI loop.
+pub fn start(lead: &dyn TeamLead, task: &str, repo: &Path, agent: &str, brief_text: &str, brief_dir: &Path) -> Started {
+    let up = match lead.up(task, repo) {
+        Ok(up) => up,
+        Err(error) => return Started::Failed { error },
+    };
+    let partial = |block: Option<String>, error| Started::Partial {
+        task: task.to_string(),
+        session: up.session.clone(),
+        block,
+        error,
+    };
+    let spawned = match lead.spawn(task, ROLE, agent) {
+        Ok(s) => s,
+        Err(error) => return partial(None, error),
+    };
+    let path = brief_dir.join(format!("{task}.md"));
+    if let Err(e) = std::fs::create_dir_all(brief_dir).and_then(|_| std::fs::write(&path, brief_text)) {
+        let error = TeamError::Failed {
+            code: "brief_write".into(),
+            message: format!("{}: {e}", path.display()),
+        };
+        return partial(Some(spawned.block), error);
+    }
+    match lead.assign(task, ROLE, &path) {
+        Ok(()) => Started::Ready {
+            task: task.to_string(),
+            session: up.session,
+            block: spawned.block,
+        },
+        Err(error) => partial(Some(spawned.block), error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn task_ids_map_beans_and_back_within_the_lead_s_rules() {
+        assert_eq!(task_id("demo-f3c0").as_deref(), Some("tr-demo-f3c0"));
+        assert_eq!(bean_of_task("tr-demo-f3c0"), Some("demo-f3c0"));
+        assert_eq!(task_id("Demo-F3C0"), None, "uppercase is not allowed");
+        assert_eq!(
+            task_id("herdr-observatory-ab12345678").as_deref(),
+            Some("tr-herdr-observatory-ab12345678"),
+            "31 fits"
+        );
+        assert_eq!(task_id("herdr-observatory-ab123456789"), None, "longer than 31");
+        assert_eq!(task_id("a_b"), None);
+        assert_eq!(bean_of_task("lead-cutover"), None);
+        assert_eq!(bean_of_task("tr-"), None);
+    }
+
+    #[test]
+    fn parses_outputs_and_the_error_envelope() {
+        let up: UpOut =
+            parse_json(r#"{"task":"tr-x","session":"session:1","base":"abc","reused":false,"workers":[]}"#).unwrap();
+        assert_eq!(up.session, "session:1");
+        let sp: SpawnOut = parse_json(
+            r#"{"task":"tr-x","role":"dev","block":"block:9","worktree":"/w","branch":"b","commit":"c","state":"idle","reused":false}"#,
+        )
+        .unwrap();
+        assert_eq!((sp.block.as_str(), sp.state.as_deref()), ("block:9", Some("idle")));
+        let st: StatusOut = parse_json(
+            r#"{"task":"tr-x","session":"session:1","workers":{"dev":{"agent":"claude","state":"working"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            st.workers["dev"],
+            WorkerOut {
+                state: Some("working".into()),
+                block: None
+            }
+        );
+        assert!(matches!(parse_json::<UpOut>("nope"), Err(TeamError::BadOutput { .. })));
+
+        let e = parse_error(
+            "noise\n{\"error\":{\"code\":\"not_ready\",\"message\":\"answer the dialog\"}}\n",
+            Some(1),
+        );
+        assert_eq!(
+            e,
+            TeamError::Failed {
+                code: "not_ready".into(),
+                message: "answer the dialog".into()
+            }
+        );
+        assert_eq!(parse_error("Traceback boom", Some(1)).code(), "exit_1");
+        assert_eq!(parse_error("", None).to_string(), "team lead exit_signal: no message");
+    }
+
+    #[test]
+    fn down_names_its_session_from_2_6_0_and_nothing_before() {
+        let now: DownOut = parse_json(
+            r#"{"task":"tr-a","session":"session:t","closed":["dev"],"worktrees_removed":[],"worktrees_kept":["/w"],"workers_left":0}"#,
+        )
+        .unwrap();
+        assert_eq!(now.session.as_deref(), Some("session:t"));
+        assert_eq!(now.workers_left, Some(0));
+        let before: DownOut =
+            parse_json(r#"{"task":"tr-a","closed":["dev"],"worktrees_removed":[],"worktrees_kept":[]}"#).unwrap();
+        assert_eq!(before, DownOut::default());
+    }
+
+    #[test]
+    fn missing_binary_and_foreign_tasks_are_refused() {
+        let lead = CliTeam {
+            bin: "/nonexistent/rex-team.sh".into(),
+            home: std::env::temp_dir(),
+            openusage: None,
+            safe: false,
+        };
+        assert!(matches!(lead.status("tr-x"), Err(TeamError::NotInstalled { .. })));
+        assert_eq!(lead.down("lead-cutover").unwrap_err().code(), "not_trellis");
+    }
+
+    #[test]
+    fn tasks_lists_only_trellis_state_files() {
+        let home = std::env::temp_dir().join(format!("trellis-team-home-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("tr-demo-a")).unwrap();
+        for f in [
+            "tr-demo-a.json",
+            "tr-demo-b.json",
+            "lead-cutover.json",
+            "tr-demo-c.lock",
+        ] {
+            std::fs::write(home.join(f), "{}").unwrap();
+        }
+        let lead = CliTeam {
+            bin: "/x".into(),
+            home: home.clone(),
+            openusage: None,
+            safe: false,
+        };
+        let tasks = lead.tasks();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(tasks, ["tr-demo-a", "tr-demo-b"]);
+    }
+
+    #[test]
+    fn safe_mode_asks_the_lead_to_keep_the_agent_s_prompts() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("trellis-safe-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let bin = home.join("lead.sh");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$REX_TEAM_HOME/calls\"\necho '{\"block\":\"block:w\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for safe in [true, false] {
+            let lead = CliTeam {
+                bin: bin.clone(),
+                home: home.clone(),
+                openusage: None,
+                safe,
+            };
+            assert_eq!(lead.spawn("tr-demo-a", "dev", "claude").unwrap().block, "block:w");
+        }
+        let calls = std::fs::read_to_string(home.join("calls")).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(
+            calls,
+            "spawn --task tr-demo-a --role dev --agent claude --safe\nspawn --task tr-demo-a --role dev --agent claude\n"
+        );
+    }
+
+    #[test]
+    fn the_default_lead_prefers_a_checkout_then_the_tessl_install() {
+        let home = std::env::temp_dir().join(format!("trellis-lead-home-{}", std::process::id()));
+        let place = |i: usize| home.join(LEAD_PLACES[i]);
+        assert_eq!(default_lead(&home), place(1), "neither exists");
+        for i in [1, 0] {
+            std::fs::create_dir_all(place(i).parent().unwrap()).unwrap();
+            std::fs::write(place(i), "").unwrap();
+        }
+        let both = default_lead(&home);
+        std::fs::remove_file(place(0)).unwrap();
+        let tessl_only = default_lead(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(both, place(0));
+        assert_eq!(tessl_only, place(1));
+    }
+
+    #[test]
+    fn the_safe_setting_is_on_only_when_set_to_something_but_0() {
+        assert!(flag_on(Some("1")));
+        assert!(flag_on(Some("yes")));
+        assert!(!flag_on(Some("0")));
+        assert!(!flag_on(Some("")));
+        assert!(!flag_on(None));
+    }
+
+    #[test]
+    fn only_marked_git_projects_may_host_teams() {
+        let dir = std::env::temp_dir().join(format!("trellis-throwaway-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(project_refusal(&dir).unwrap().contains(THROWAWAY_MARKER));
+        std::fs::write(dir.join(THROWAWAY_MARKER), "").unwrap();
+        assert!(project_refusal(&dir).unwrap().contains("git"));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        assert_eq!(project_refusal(&dir), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_closing_note_states_facts_only() {
+        let n = closing_note("tr-demo-a", "demo-a", "Fix it", "done");
+        assert!(n.starts_with("# Retrospective — tr-demo-a"));
+        assert!(n.contains("- Bean: `demo-a` — Fix it"));
+        assert!(n.contains("last reported state: done"));
+        let lead = CliTeam {
+            bin: "/x".into(),
+            home: std::env::temp_dir(),
+            openusage: None,
+            safe: false,
+        };
+        assert_eq!(
+            lead.retro("lead-cutover", Path::new("/n")).unwrap_err().code(),
+            "not_trellis"
+        );
+    }
+
+    #[test]
+    fn the_brief_carries_the_bean_and_the_rules() {
+        let b = brief("tr-demo-a", "demo-a", "Fix the thing", "\nDetails here.\n");
+        assert!(b.contains("task `tr-demo-a`"));
+        assert!(b.contains("Work on bean `demo-a`: Fix the thing\n\nDetails here."));
+        assert!(b.contains("Do not push"));
+        assert!(brief("t", "b", "x", "  ").contains("(The bean has no description.)"));
+    }
+
+    /// Stands in for the rex-team CLI (a process boundary).
+    #[derive(Default)]
+    struct FakeLead {
+        fail_at: Option<&'static str>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeLead {
+        fn step(&self, name: &str) -> Result<(), TeamError> {
+            self.calls.lock().unwrap().push(name.to_string());
+            match self.fail_at {
+                Some(f) if f == name => Err(TeamError::Failed {
+                    code: format!("{name}_failed"),
+                    message: "boom".into(),
+                }),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    impl TeamLead for FakeLead {
+        fn up(&self, task: &str, _repo: &Path) -> Result<UpOut, TeamError> {
+            self.step("up").map(|_| UpOut {
+                task: task.into(),
+                session: "session:t".into(),
+            })
+        }
+        fn spawn(&self, _task: &str, _role: &str, _agent: &str) -> Result<SpawnOut, TeamError> {
+            self.step("spawn").map(|_| SpawnOut {
+                block: "block:w".into(),
+                worktree: None,
+                branch: None,
+                state: Some("idle".into()),
+            })
+        }
+        fn assign(&self, _task: &str, _role: &str, brief: &Path) -> Result<(), TeamError> {
+            assert!(brief.is_file(), "the brief is written before assign");
+            self.step("assign")
+        }
+        fn status(&self, _task: &str) -> Result<StatusOut, TeamError> {
+            unreachable!()
+        }
+        fn down(&self, _task: &str) -> Result<DownOut, TeamError> {
+            unreachable!()
+        }
+        fn retro(&self, _task: &str, _note: &Path) -> Result<(), TeamError> {
+            unreachable!()
+        }
+        fn tasks(&self) -> Vec<String> {
+            vec![]
+        }
+    }
+
+    #[test]
+    fn start_runs_up_spawn_assign_and_reports_partial_teams() {
+        let dir = std::env::temp_dir().join(format!("trellis-briefs-{}", std::process::id()));
+        let run = |fail_at| {
+            let lead = FakeLead {
+                fail_at,
+                ..Default::default()
+            };
+            let out = start(&lead, "tr-a", Path::new("/repo"), "claude", "brief", &dir);
+            (out, lead.calls.into_inner().unwrap())
+        };
+        let (ok, calls) = run(None);
+        assert_eq!(
+            ok,
+            Started::Ready {
+                task: "tr-a".into(),
+                session: "session:t".into(),
+                block: "block:w".into()
+            }
+        );
+        assert_eq!(calls, ["up", "spawn", "assign"]);
+        assert_eq!(std::fs::read_to_string(dir.join("tr-a.md")).unwrap(), "brief");
+
+        let (failed, calls) = run(Some("up"));
+        assert!(matches!(failed, Started::Failed { .. }));
+        assert_eq!(calls, ["up"]);
+
+        let (not_ready, _) = run(Some("spawn"));
+        assert!(matches!(not_ready, Started::Partial { block: None, ref session, .. } if session == "session:t"));
+
+        let (unbriefed, _) = run(Some("assign"));
+        assert!(matches!(unbriefed, Started::Partial { block: Some(ref b), .. } if b == "block:w"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

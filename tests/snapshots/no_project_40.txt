@@ -1,0 +1,40 @@
+ BEANS / no project             ● ERROR
+ ──────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┌ CAN'T LOAD BEANS ────────────────┐
+  │ No beans project at              │
+  │ /Users/me/notes. Run `beans      │
+  │ init` there, or start trellis    │
+  │ with a project path: trellis     │
+  │ ~/src/my-project                 │
+  └──────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ r retry  q quit

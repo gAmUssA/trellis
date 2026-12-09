@@ -1,0 +1,40 @@
+ BEANS / empty                   ● LIVE
+ ──────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+              No beans yet.
+   Create one: beans create "Title" -t
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ select  ⏎ start  z done  ? keys

@@ -1,0 +1,8 @@
+/target
+.DS_Store
+*.swp
+.idea/
+.vscode/
+/.playwright-mcp
+/notes
+/docs/captures

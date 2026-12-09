@@ -1,0 +1,6 @@
+Widen the pane to 30
+columns
+
+
+
+

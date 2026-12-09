@@ -1,0 +1,369 @@
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use ratatui::crossterm::event::{self, Event};
+use trellis::app::{App, Command, Load, Tone};
+use trellis::dispatch::{AgentProgram, Dispatcher, Outcome, TeamCfg};
+use trellis::rex::{CliRex, EventStream};
+use trellis::source::{BeanSource, CliSource, Project};
+use trellis::team::{self, CliTeam, Started};
+use trellis::time::now_epoch;
+use trellis::ui;
+
+const USAGE: &str = "trellis — a board for a beans project
+
+Usage: trellis [--team] [--select BEAN_ID] [PROJECT_DIR]
+
+PROJECT_DIR defaults to the current directory; trellis looks for .beans.yml
+there and in its parents, as beans does.
+
+--select BEAN_ID  start with that bean selected.
+--team  Enter starts an agent team through the Rex team lead instead of the
+        fake agent. Teams start only in throwaway projects (a .trellis-throwaway
+        file at the root). Settings:
+          TRELLIS_TEAM_BIN    team lead CLI (default: coding-policy's rex-team.sh, from
+                              ~/projects/coding-policy or its tessl install)
+          TRELLIS_TEAM_HOME   its state home (default ~/.local/state/trellis/rex-team)
+          TRELLIS_TEAM_SAFE   1 starts workers with their approval prompts (default: allow-all)
+          TRELLIS_TEAM_AGENT  the developer's agent (default claude)
+
+Keys: arrows or j/k move, Enter start/jump, n next waiting, X X close agent,
+Tab next section, z show done, r reload, ? keys, q quit.";
+
+/// How often trellis checks the bean files for changes.
+const POLL: Duration = Duration::from_secs(1);
+/// How long the intro animation runs.
+const INTRO: Duration = Duration::from_millis(700);
+/// How often trellis re-reads `openusage` (which only reads its own cache).
+const USAGE_EVERY: Duration = Duration::from_secs(60);
+/// How often trellis retries the Rex event stream after it ends.
+const RETRY: Duration = Duration::from_secs(10);
+
+/// Local UTC offset in seconds from `date +%z`, or 0 if it cannot be read.
+fn local_offset() -> i64 {
+    let out = std::process::Command::new("date").arg("+%z").output();
+    let text = out
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    text.as_deref().and_then(trellis::time::parse_utc_offset).unwrap_or(0)
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Team settings from the environment, for `--team`.
+fn team_cfg() -> TeamCfg {
+    let env_path = |name: &str, default: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(default);
+    let bin = env_path("TRELLIS_TEAM_BIN", team::default_lead(&home()));
+    let state = env_path("TRELLIS_TEAM_HOME", home().join(".local/state/trellis/rex-team"));
+    let agent = std::env::var("TRELLIS_TEAM_AGENT").unwrap_or_else(|_| "claude".into());
+    TeamCfg {
+        lead: Arc::new(CliTeam {
+            bin,
+            home: state.clone(),
+            openusage: std::env::var_os("TRELLIS_OPENUSAGE_BIN").map(PathBuf::from),
+            safe: team::flag_on(std::env::var("TRELLIS_TEAM_SAFE").ok().as_deref()),
+        }),
+        agent,
+        brief_dir: state.join("briefs"),
+    }
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "-V" || a == "--version") {
+        println!("trellis {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    let team = args.iter().any(|a| a == "--team");
+    args.retain(|a| a != "--team");
+    let select = match args.iter().position(|a| a == "--select") {
+        Some(i) if i + 1 < args.len() => {
+            let id = args.remove(i + 1);
+            args.remove(i);
+            Some(id)
+        }
+        Some(_) => {
+            eprintln!("--select needs a bean id, such as --select demo-f3c0.");
+            return ExitCode::from(2);
+        }
+        None => None,
+    };
+    if args.len() > 1 || args.iter().any(|a| a.starts_with('-')) {
+        eprintln!("trellis takes [--team] and at most one PROJECT_DIR. Run trellis --help for usage.");
+        return ExitCode::from(2);
+    }
+    let dir = args.first().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    if !dir.is_dir() {
+        eprintln!(
+            "{} is not a directory. Pass a beans project directory, such as trellis ~/src/my-project.",
+            dir.display()
+        );
+        return ExitCode::from(2);
+    }
+
+    let mut terminal = ratatui::init();
+    let result = run(&mut terminal, &dir, team.then(team_cfg), select);
+    ratatui::restore();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("trellis stopped: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(
+    terminal: &mut ratatui::DefaultTerminal,
+    dir: &Path,
+    team: Option<TeamCfg>,
+    mut select: Option<String>,
+) -> std::io::Result<()> {
+    let theme = trellis::theme::Theme::detect();
+    let tz_offset = local_offset();
+    let open = |dir: &Path| {
+        let (mut app, src) = match Project::discover(dir) {
+            Ok(project) => (App::new(&project), Some(CliSource::new(project))),
+            Err(e) => (App::without_project(&dir.display().to_string(), e), None),
+        };
+        app.theme = theme;
+        app.tz_offset = tz_offset;
+        (app, src)
+    };
+    let (mut app, mut source) = open(dir);
+    // Dispatch needs Rex; outside it the board still works.
+    let dispatcher = |src: &Option<CliSource>| {
+        let root = src.as_ref()?.project.root.clone();
+        Some(Dispatcher::new(
+            CliRex::from_env()?,
+            AgentProgram::fake(),
+            root,
+            team.clone(),
+        ))
+    };
+    let mut dispatch = dispatcher(&source);
+    app.own_session = dispatch.as_ref().and_then(|d| d.rex.own_session().ok());
+    terminal.draw(|f| ui::render(f, &mut app, now_epoch()))?;
+
+    let mut fingerprint = None;
+    let mut last_poll = Instant::now() - POLL;
+    let mut reload = true;
+    // Agent status streams from `rex events --all`; while the stream is down,
+    // agents are polled each POLL and the stream is retried each RETRY.
+    let mut stream: Option<EventStream> = None;
+    let mut last_stream_try = Instant::now() - RETRY;
+    let mut relist = true;
+    // A team starts off the UI loop: `spawn` can wait minutes for the agent.
+    let (started_tx, started_rx) = mpsc::channel::<(String, Started)>();
+    // The counts and the bar grow in over INTRO after the first good load.
+    let mut intro: Option<Instant> = None;
+    let usage_bin = std::env::var("TRELLIS_OPENUSAGE_BIN").unwrap_or_else(|_| "openusage".into());
+    let mut last_usage: Option<Instant> = None;
+    loop {
+        let now = now_epoch();
+        if last_usage.is_none_or(|t| t.elapsed() >= USAGE_EVERY) {
+            last_usage = Some(Instant::now());
+            let usage = match &team {
+                Some(cfg) => trellis::usage::read_via_lead(cfg.lead.as_ref(), &usage_bin),
+                None => trellis::usage::read(&usage_bin),
+            };
+            let was = app.usage.as_ref().map(|u| u.source.clone());
+            if team.is_some() && was.as_ref() != Some(&usage.source) {
+                let (mark, text) = match &usage.source {
+                    trellis::usage::Source::OpenusageAfterLead(code) => (
+                        trellis::app::Mark::Error,
+                        format!("usage: team board failed ({code}), read openusage"),
+                    ),
+                    _ => (trellis::app::Mark::Idle, "usage: from the team board".to_string()),
+                };
+                app.log(now, mark, "", text);
+            }
+            app.usage = Some(usage);
+        }
+        if intro.is_none() && app.load == Load::Ready {
+            intro = Some(Instant::now());
+        }
+        app.anim = intro.map_or(0.0, |i| (i.elapsed().as_secs_f32() / INTRO.as_secs_f32()).min(1.0));
+        while let Ok((bean, started)) = started_rx.try_recv() {
+            if let (
+                Some(d),
+                Started::Ready { task, session, block }
+                | Started::Partial {
+                    task,
+                    session,
+                    block: Some(block),
+                    ..
+                },
+            ) = (&dispatch, &started)
+            {
+                d.remember(task, session, block);
+            }
+            app.apply_started(&bean, started, now);
+            relist = true;
+        }
+        if let Some(d) = &dispatch {
+            if stream.is_none() && last_stream_try.elapsed() >= RETRY {
+                last_stream_try = Instant::now();
+                stream = EventStream::spawn(&d.rex.events_argv()).ok();
+                relist = true;
+            }
+            if let Some(s) = &stream {
+                loop {
+                    match s.rx.try_recv() {
+                        Ok(ev) => relist |= app.on_rex_event(ev, now),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            stream = None;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(src) = &source {
+            if last_poll.elapsed() >= POLL {
+                last_poll = Instant::now();
+                relist |= stream.is_none();
+                let fp = src.project.fingerprint();
+                if fp != fingerprint {
+                    fingerprint = fp;
+                    reload = true;
+                } else {
+                    app.confirm_fresh(now);
+                }
+            }
+            if reload {
+                reload = false;
+                app.apply_load(src.load(), now);
+                if let Some(id) = select.take() {
+                    app.select_bean(&id);
+                }
+            }
+        }
+        if relist && let Some(d) = &dispatch {
+            relist = false;
+            app.set_agents(d.agent_tabs(), now);
+        }
+        terminal.draw(|f| ui::render(f, &mut app, now_epoch()))?;
+        let tick = if app.anim < 1.0 {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(250)
+        };
+        if event::poll(tick)?
+            && let Event::Key(key) = event::read()?
+        {
+            let now = now_epoch();
+            match app.on_key(key) {
+                Some(Command::Quit) => return Ok(()),
+                Some(Command::Reload) if source.is_none() => {
+                    (app, source) = open(dir);
+                    dispatch = dispatcher(&source);
+                    app.own_session = dispatch.as_ref().and_then(|d| d.rex.own_session().ok());
+                    stream = None;
+                    relist = true;
+                }
+                Some(Command::Reload) => {
+                    reload = true;
+                    relist = true;
+                }
+                Some(Command::Activate) => match (&dispatch, app.selected_card()) {
+                    (Some(d), Some((card, section))) => {
+                        let id = card.id.clone();
+                        let title = card.title.clone();
+                        let outcome = if app.resumable(&id) && app.launching.is_none() {
+                            // A partial team whose worker is ready now: run the start again;
+                            // the lead reuses the session and the worker, and sends the brief.
+                            match team::task_id(&id) {
+                                Some(task) => Outcome::Launch { task },
+                                None => Outcome::Refused(format!("{id} does not fit a team task name.")),
+                            }
+                        } else if let Some(session) = app.pending_teams.get(&id).cloned() {
+                            match app.agents.get(&id) {
+                                Some(agent) => d.jump(agent),
+                                None => match d.show_team(&session) {
+                                    Ok(()) => Outcome::Jumped {
+                                        block_id: String::new(),
+                                        warning: None,
+                                    },
+                                    Err(e) => Outcome::Failed(format!("Could not open the team's session: {e}")),
+                                },
+                            }
+                        } else {
+                            d.activate(card, section, app.launching.is_some())
+                        };
+                        if let (Outcome::Launch { task }, Some(cfg), Some(src)) = (&outcome, &d.team, &source) {
+                            let brief = team::brief(task, &id, &title, &src.body(&id));
+                            let (cfg, task, root, tx, bean) =
+                                (cfg.clone(), task.clone(), d.cwd.clone(), started_tx.clone(), id.clone());
+                            std::thread::spawn(move || {
+                                let started =
+                                    team::start(cfg.lead.as_ref(), &task, &root, &cfg.agent, &brief, &cfg.brief_dir);
+                                // The UI may have quit; a closed channel has no one to tell.
+                                let _ignored = tx.send((bean, started));
+                            });
+                        }
+                        app.apply_outcome(&id, outcome, now);
+                        relist = true;
+                    }
+                    (None, _) => app.notify("Starting agents needs Rex: run trellis in a Rex pane.", Tone::Warn, now),
+                    (_, None) => {}
+                },
+                Some(Command::NextNeedsYou) => {
+                    let target = app.next_needs_you();
+                    let agent = target.and_then(|block| app.agents.values().find(|a| a.block_id == block).cloned());
+                    match (&dispatch, agent) {
+                        (Some(d), Some(agent)) => {
+                            let bean = app.selection.selected.clone().unwrap_or_default();
+                            let outcome = d.jump(&agent);
+                            app.apply_outcome(&bean, outcome, now);
+                        }
+                        (None, _) => app.notify("Agents need Rex: run trellis in a Rex pane.", Tone::Warn, now),
+                        (_, None) => app.notify("No agent needs you.", Tone::Info, now),
+                    }
+                }
+                Some(Command::Close) => {
+                    let bean = app.selection.selected.clone().unwrap_or_default();
+                    match (&dispatch, app.agents.get(&bean).cloned()) {
+                        (Some(d), Some(agent)) => {
+                            let result = if app.retro_needed.contains(&bean) {
+                                let title = app.selected_card().map(|(c, _)| c.title.clone()).unwrap_or_default();
+                                let state = agent
+                                    .status()
+                                    .map_or_else(|| "unknown".to_string(), |s| format!("{:?}", s.state).to_lowercase());
+                                let task = agent.task.clone().unwrap_or_default();
+                                d.close_with_retro(&agent, &team::closing_note(&task, &bean, &title, &state))
+                            } else {
+                                d.close(&agent)
+                            };
+                            app.apply_closed(&bean, result, now);
+                        }
+                        (Some(d), None) if d.team.is_some() => {
+                            // A team still at its startup dialog: down it by task id.
+                            let session = app.pending_teams.get(&bean).cloned().unwrap_or_default();
+                            let result = team::task_id(&bean)
+                                .ok_or_else(|| trellis::dispatch::CloseError::Other("no task id".to_string()))
+                                .and_then(|task| d.close(&trellis::app::Agent::team("", session, task)));
+                            app.apply_closed(&bean, result, now);
+                        }
+                        _ => {}
+                    }
+                    relist = true;
+                }
+                None => {}
+            }
+        }
+    }
+}

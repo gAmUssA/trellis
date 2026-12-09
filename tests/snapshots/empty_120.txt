@@ -1,0 +1,30 @@
+
+  BEANS  /  empty · ~/projects/empty                                                                            ● LIVE
+  ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+                                                      No beans yet.
+                                        Create one: beans create "Title" -t task
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select    ⏎ start/jump    n next waiting    ⇥ section    z show done    r refresh    ? keys    q quit    07:00:00

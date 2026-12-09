@@ -1,0 +1,12 @@
+ BEANS / sample                  ● LIVE
+ ──────────────────────────────────────
+ ■ IN PROGRESS ────────────────────── 2
+ ▌◆ Milestone 1: read-only board
+ ▌  m1a0 · milestone · ! · 6d
+  ✦ Sections grouped by what to do ne…
+    f3c0 · feature · 9h
+
+ ■ UP NEXT ────────────────────────── 9
+  ✖ Board flickers on refresh
+    b4d0 · bug · !! · 7h
+ c4o0 is done; nothing to start.

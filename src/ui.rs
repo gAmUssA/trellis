@@ -1,0 +1,1250 @@
+//! Rendering. A dashboard look (ADR 0006): breadcrumb header with a status
+//! dot, a strip of counts, a segmented bar of the board by status, then the
+//! board itself. Below 80 columns cards take two lines and panels drop their
+//! borders; from 110 columns an agents and events panel sits on the right.
+
+use ratatui::Frame;
+use ratatui::layout::{Alignment, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wrap};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::app::{Agent, App, Load, Mark, Tone};
+use crate::board::{Card, SectionKind};
+use crate::model::Priority;
+use crate::status::{AgentState, ProgramStatus};
+use crate::theme::Theme;
+use crate::time::format_age;
+
+pub const WIDE_AT: u16 = 80;
+pub const MIN_WIDTH: u16 = 30;
+/// From this width the agents and events panel shows beside the board.
+pub const SIDE_AT: u16 = 110;
+/// Seconds after the last good check before the header calls the board stale.
+pub const STALE_AFTER: i64 = 5;
+
+/// Working-agent spinner, one frame per second.
+const SPINNER: [&str; 4] = ["◐", "◓", "◑", "◒"];
+
+/// Cut `s` to at most `max` display columns, ending in `…` when cut.
+pub fn truncate(s: &str, max: usize) -> String {
+    if s.width() <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in s.chars() {
+        let w = ch.width().unwrap_or(0);
+        if used + w > max - 1 {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+/// Cut `s` from the left to at most `max` columns, starting with `…` when cut,
+/// so the end of a path (the project) stays visible.
+pub fn truncate_left(s: &str, max: usize) -> String {
+    if s.width() <= max {
+        return s.to_string();
+    }
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = 0;
+    for ch in s.chars().rev() {
+        let w = ch.width().unwrap_or(0);
+        if used + w + 1 > max {
+            break;
+        }
+        kept.push(ch);
+        used += w;
+    }
+    let tail: String = kept.into_iter().rev().collect();
+    format!("…{tail}")
+}
+
+/// Pad `s` with spaces to exactly `w` columns (truncating first if needed).
+fn fit(s: &str, w: usize) -> String {
+    let t = truncate(s, w);
+    let pad = w.saturating_sub(t.width());
+    format!("{t}{}", " ".repeat(pad))
+}
+
+/// Right-align `s` in `w` columns.
+fn fit_right(s: &str, w: usize) -> String {
+    let t = truncate(s, w);
+    format!("{}{t}", " ".repeat(w.saturating_sub(t.width())))
+}
+
+fn line_width(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.content.width()).sum()
+}
+
+/// Spans on the left, spans flush right, filled to `width`.
+fn spread(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    let gap = width.saturating_sub(line_width(&left) + line_width(&right));
+    left.push(Span::raw(" ".repeat(gap)));
+    left.extend(right);
+    left
+}
+
+/// `HH:MM:SS` of an epoch time shifted by `offset` seconds.
+pub fn clock(epoch: i64, offset: i64) -> String {
+    let t = (epoch + offset).rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
+}
+
+/// Ease-out cubic: fast start, gentle landing.
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Split `width` cells among `counts` in proportion, scaled by `progress`;
+/// largest remainders get the leftover cells, so the parts sum exactly.
+pub fn bar_widths(counts: &[usize], width: usize, progress: f32) -> Vec<usize> {
+    let total: usize = counts.iter().sum();
+    if total == 0 || width == 0 {
+        return vec![0; counts.len()];
+    }
+    let filled = ((width as f32) * progress.clamp(0.0, 1.0)).round() as usize;
+    let exact: Vec<f32> = counts
+        .iter()
+        .map(|&c| c as f32 * filled as f32 / total as f32)
+        .collect();
+    let mut out: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
+    let mut left = filled - out.iter().sum::<usize>();
+    let mut order: Vec<usize> = (0..counts.len()).filter(|&i| counts[i] > 0).collect();
+    order.sort_by(|&a, &b| (exact[b] - exact[b].floor()).total_cmp(&(exact[a] - exact[a].floor())));
+    for i in order.into_iter().cycle() {
+        if left == 0 {
+            break;
+        }
+        out[i] += 1;
+        left -= 1;
+    }
+    out
+}
+
+fn priority_style(t: &Theme, p: &Priority) -> Style {
+    match p {
+        Priority::Critical => Style::new().fg(t.bad).add_modifier(Modifier::BOLD),
+        Priority::High | Priority::Other(_) => Style::new().fg(t.warn),
+        _ => t.dimmed(),
+    }
+}
+
+/// `!!` / `!` for urgent beans, the raw word for unknown priorities.
+fn priority_mark(p: &Priority) -> Option<String> {
+    match p {
+        Priority::Critical => Some("!!".into()),
+        Priority::High => Some("!".into()),
+        Priority::Other(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn status_dot(app: &App, now: i64) -> Vec<Span<'static>> {
+    let t = &app.theme;
+    let (color, word) = match (&app.load, app.loaded_at) {
+        (Load::Loading, _) => (t.dim, "LOADING".to_string()),
+        (Load::Failed(_), _) => (t.bad, "ERROR".to_string()),
+        (Load::Ready, Some(at)) if now - at >= STALE_AFTER => (t.warn, format!("STALE {}", format_age(at, now))),
+        (Load::Ready, _) => (t.ok, "LIVE".to_string()),
+    };
+    vec![
+        Span::styled("● ", Style::new().fg(color)),
+        Span::styled(word, Style::new().fg(color)),
+    ]
+}
+
+/// The counts strip and bar: (wide label, narrow label, count, section).
+fn counts(app: &App) -> Vec<(&'static str, &'static str, usize, SectionKind)> {
+    let c = &app.board.counts;
+    vec![
+        ("NEEDS YOU", "WAIT", c.needs_you, SectionKind::NeedsYou),
+        ("IN PROGRESS", "DOING", c.in_progress, SectionKind::InProgress),
+        ("UP NEXT", "NEXT", c.up_next, SectionKind::UpNext),
+        ("BLOCKED", "BLOCK", c.blocked, SectionKind::Blocked),
+        ("DRAFT", "DRAFT", c.draft, SectionKind::Draft),
+        ("DONE", "DONE", c.done, SectionKind::Done),
+    ]
+}
+
+pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
+    let area = frame.area();
+    let t = app.theme;
+    frame.render_widget(Block::new().style(Style::new().bg(t.bg).fg(t.text)), area);
+    if area.width < MIN_WIDTH {
+        let msg = Paragraph::new(format!("Widen the pane to {MIN_WIDTH} columns"))
+            .style(t.dimmed())
+            .wrap(Wrap { trim: true });
+        frame.render_widget(msg, area);
+        return;
+    }
+    let wide = area.width >= WIDE_AT;
+    let margin: u16 = if wide { 2 } else { 1 };
+    let inner = Rect {
+        x: area.x + margin,
+        width: area.width - 2 * margin,
+        ..area
+    };
+    let w = inner.width as usize;
+    let ready = app.load == Load::Ready;
+    // Short panes drop the counts strip and the bar first.
+    let roomy = area.height >= if wide { 24 } else { 18 };
+
+    let mut top: Vec<Line> = Vec::new();
+    if wide {
+        top.push(Line::raw(""));
+    }
+    top.push(header(app, wide, w, now));
+    top.push(Line::from(Span::styled("─".repeat(w), t.faintly())));
+    if let Some(usage) = app.usage.as_ref().filter(|_| roomy) {
+        top.push(usage_strip(app, usage, wide, w, now));
+    }
+    if ready && roomy && !app.board.is_empty() {
+        top.extend(count_strip(app, wide, w));
+        if wide {
+            top.push(Line::raw(""));
+            let total: usize = counts(app).iter().map(|(_, _, n, _)| n).sum();
+            let right = format!("{total} beans · {} scrapped", app.board.counts.scrapped);
+            top.push(Line::from(spread(
+                vec![Span::styled("BOARD, BY STATUS", t.dimmed())],
+                vec![Span::styled(right, t.dimmed())],
+                w,
+            )));
+        }
+        let bar = status_bar(app, w);
+        top.push(bar.clone());
+        if wide {
+            top.push(bar);
+            top.push(legend(app, w));
+        }
+        top.push(Line::raw(""));
+    }
+    let top_h = (top.len() as u16).min(area.height);
+    frame.render_widget(Paragraph::new(top), Rect { height: top_h, ..inner });
+
+    let foot_h: u16 = if area.height > top_h + 1 { 1 } else { 0 };
+    let gap: u16 = if wide && area.height > top_h + 2 { 1 } else { 0 };
+    let body = Rect {
+        y: area.y + top_h,
+        height: area.height.saturating_sub(top_h + foot_h + gap),
+        ..inner
+    };
+    if foot_h == 1 {
+        let foot = Rect {
+            y: area.y + area.height - 1,
+            height: 1,
+            ..inner
+        };
+        frame.render_widget(Paragraph::new(footer_line(app, wide, w, now)), foot);
+    }
+    app.page = body.height as usize;
+
+    match &app.load {
+        Load::Loading => centered_note(
+            frame,
+            body,
+            vec![Line::from(Span::styled(
+                format!("Loading beans from {}…", app.project_path),
+                t.dimmed(),
+            ))],
+        ),
+        Load::Failed(err) => error_box(frame, body, &err.to_string(), &t),
+        Load::Ready if app.board.is_empty() => centered_note(
+            frame,
+            body,
+            vec![
+                Line::from(Span::styled("No beans yet.", t.plain())),
+                Line::from(Span::styled("Create one: beans create \"Title\" -t task", t.dimmed())),
+            ],
+        ),
+        Load::Ready if area.width >= SIDE_AT => {
+            let side_w = (area.width / 3).clamp(34, 42);
+            let board = Rect {
+                width: body.width.saturating_sub(side_w + 1),
+                ..body
+            };
+            let side = Rect {
+                x: board.x + board.width + 1,
+                width: side_w,
+                ..body
+            };
+            board_panel(frame, board, app, now);
+            side_panel(frame, side, app, now);
+        }
+        Load::Ready if wide => board_panel(frame, body, app, now),
+        Load::Ready => {
+            let rows = narrow_rows(app, w, now);
+            draw_rows(frame, body, app, rows);
+        }
+    }
+
+    if app.show_help {
+        help_overlay(frame, area, &t);
+    }
+}
+
+fn header(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
+    let t = &app.theme;
+    let right = status_dot(app, now);
+    let sep = if wide { "  /  " } else { " / " };
+    // The project name gives way before the status dot does.
+    let room = w.saturating_sub(5 + sep.width() + line_width(&right) + 1);
+    let mut left = vec![
+        Span::styled("BEANS", t.strong()),
+        Span::styled(sep, t.faintly()),
+        Span::styled(truncate(&app.project_name, room), t.plain()),
+    ];
+    if wide {
+        let room = w.saturating_sub(line_width(&left) + line_width(&right) + 3 + 2);
+        if room >= 8 {
+            left.push(Span::styled(
+                format!(" · {}", truncate_left(&app.project_path, room)),
+                t.dimmed(),
+            ));
+        }
+    }
+    Line::from(spread(left, right, w))
+}
+
+/// Two lines: labels over animated counts, columns split by thin rules.
+fn count_strip(app: &App, wide: bool, w: usize) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let items: Vec<_> = counts(app)
+        .into_iter()
+        .filter(|(_, _, n, k)| *n > 0 || matches!(k, SectionKind::InProgress | SectionKind::UpNext | SectionKind::Done))
+        .collect();
+    let col = (w / items.len().max(1)).max(6);
+    let mut labels = vec![];
+    let mut values = vec![];
+    for (i, (long, short, n, kind)) in items.iter().enumerate() {
+        let sep = if i == 0 {
+            ""
+        } else if wide {
+            "│ "
+        } else {
+            " "
+        };
+        let label = if wide { *long } else { *short };
+        let shown = (*n as f32 * ease(app.anim)).round() as usize;
+        let value_style = match kind {
+            SectionKind::NeedsYou => Style::new().fg(t.warn).add_modifier(Modifier::BOLD),
+            _ => t.strong(),
+        };
+        let cell = col.saturating_sub(sep.width());
+        labels.push(Span::styled(sep.to_string(), t.faintly()));
+        labels.push(Span::styled(fit(label, cell), Style::new().fg(t.section(*kind))));
+        values.push(Span::styled(sep.to_string(), t.faintly()));
+        values.push(Span::styled(fit(&shown.to_string(), cell), value_style));
+    }
+    vec![Line::from(labels), Line::from(values)]
+}
+
+/// The board as one bar: a segment per section, sized by bean count.
+fn status_bar(app: &App, w: usize) -> Line<'static> {
+    let t = &app.theme;
+    let items = counts(app);
+    let nums: Vec<usize> = items.iter().map(|(_, _, n, _)| *n).collect();
+    let widths = bar_widths(&nums, w, ease(app.anim));
+    let mut spans = vec![];
+    for ((_, _, _, kind), cells) in items.iter().zip(&widths) {
+        if *cells > 0 {
+            spans.push(Span::styled("█".repeat(*cells), Style::new().fg(t.section(*kind))));
+        }
+    }
+    let used: usize = widths.iter().sum();
+    spans.push(Span::styled("·".repeat(w.saturating_sub(used)), t.faintly()));
+    Line::from(spans)
+}
+
+fn legend(app: &App, w: usize) -> Line<'static> {
+    let t = &app.theme;
+    let mut spans = vec![];
+    for (long, _, n, kind) in counts(app) {
+        if n == 0 {
+            continue;
+        }
+        spans.push(Span::styled("■ ", Style::new().fg(t.section(kind))));
+        spans.push(Span::styled(format!("{}   ", long.to_lowercase()), t.dimmed()));
+    }
+    let line = Line::from(spans);
+    if line.width() > w { Line::raw("") } else { line }
+}
+
+/// One line of agent subscription usage. A figure that is stale, expired or
+/// missing shows as `?`, never as free capacity.
+fn usage_strip(app: &App, usage: &crate::usage::Usage, wide: bool, w: usize, now: i64) -> Line<'static> {
+    let t = &app.theme;
+    let mut spans = vec![Span::styled(if wide { "USAGE   " } else { "USE " }, t.dimmed())];
+    if let Some(err) = &usage.error {
+        spans.push(Span::styled(
+            truncate(&format!("unknown · {err}"), w.saturating_sub(8)),
+            Style::new().fg(t.warn),
+        ));
+        return Line::from(spans);
+    }
+    if usage.providers.is_empty() {
+        spans.push(Span::styled("unknown · no agent accounts", t.dimmed()));
+        return Line::from(spans);
+    }
+    let mut used = line_width(&spans);
+    for (i, p) in usage.providers.iter().enumerate() {
+        let mut piece: Vec<Span<'static>> = vec![];
+        if i > 0 {
+            piece.push(Span::raw(if wide { "   " } else { " · " }));
+        }
+        piece.push(Span::styled(p.name.clone(), t.plain()));
+        match p.known(now) {
+            Some(share) => {
+                let pct = (share * 100.0).round() as usize;
+                let color = if pct >= 85 {
+                    t.bad
+                } else if pct >= 60 {
+                    t.warn
+                } else {
+                    t.accent
+                };
+                if wide {
+                    let cells = 6;
+                    let filled = ((share * cells as f64).round() as usize).min(cells);
+                    piece.push(Span::raw(" "));
+                    piece.push(Span::styled("█".repeat(filled), Style::new().fg(color)));
+                    piece.push(Span::styled("·".repeat(cells - filled), t.faintly()));
+                }
+                piece.push(Span::styled(format!(" {pct}%"), Style::new().fg(color)));
+                if wide && let Some(win) = &p.window {
+                    piece.push(Span::styled(format!(" {win}"), t.dimmed()));
+                }
+            }
+            None => {
+                piece.push(Span::styled(" ?", t.dimmed()));
+                if wide && let Some(why) = p.reason.as_deref().or(p.stale.then_some("stale")) {
+                    piece.push(Span::styled(format!(" {why}"), t.dimmed()));
+                }
+            }
+        }
+        let width = line_width(&piece);
+        if used + width > w {
+            spans.push(Span::styled(" …", t.dimmed()));
+            break;
+        }
+        used += width;
+        spans.extend(piece);
+    }
+    Line::from(spans)
+}
+
+fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
+    let t = &app.theme;
+    if let Some(bean) = &app.close_armed {
+        let short = crate::board::short_id(bean, app.prefix.as_deref());
+        let what = if app.retro_needed.contains(bean) {
+            "team, saving a closing retrospective first"
+        } else if app.agents.get(bean).is_some_and(|a| a.task.is_some()) || app.pending_teams.contains_key(bean) {
+            "team (its worktree stays)"
+        } else {
+            "agent tab"
+        };
+        return Line::from(Span::styled(
+            truncate(&format!("X again closes {short}'s {what}"), w),
+            Style::new().fg(t.warn),
+        ));
+    }
+    if let Some(n) = app.live_notice(now) {
+        let color = match n.tone {
+            Tone::Info => t.accent,
+            Tone::Warn => t.warn,
+            Tone::Bad => t.bad,
+        };
+        return Line::from(Span::styled(truncate(&n.text, w), Style::new().fg(color)));
+    }
+    if let Some(msg) = &app.rex_error {
+        return Line::from(Span::styled(
+            truncate(&format!("agents unknown: {msg}"), w),
+            Style::new().fg(t.warn),
+        ));
+    }
+    if let Some((msg, at)) = &app.refresh_error {
+        let text = format!("refresh failed {} ago: {msg}", format_age(*at, now));
+        return Line::from(Span::styled(truncate(&text, w), Style::new().fg(t.warn)));
+    }
+    let keys: &[(&str, &str)] = match (&app.load, wide) {
+        (Load::Ready, true) => &[
+            ("↑↓", "select"),
+            ("⏎", "start/jump"),
+            ("n", "next waiting"),
+            ("⇥", "section"),
+            (
+                "z",
+                if app.selection.show_done {
+                    "hide done"
+                } else {
+                    "show done"
+                },
+            ),
+            ("r", "refresh"),
+            ("?", "keys"),
+            ("q", "quit"),
+        ],
+        (Load::Ready, false) if app.board.counts.needs_you > 0 => {
+            &[("↑↓", "select"), ("⏎", "start"), ("n", "waiting"), ("?", "keys")]
+        }
+        (Load::Ready, false) => &[("↑↓", "select"), ("⏎", "start"), ("z", "done"), ("?", "keys")],
+        (Load::Loading, _) => &[("q", "quit")],
+        _ => &[("r", "retry"), ("q", "quit")],
+    };
+    let right = if wide {
+        vec![Span::styled(clock(now, app.tz_offset), t.dimmed())]
+    } else {
+        vec![]
+    };
+    let budget = w.saturating_sub(line_width(&right) + 2);
+    let gap = if wide { "    " } else { "  " };
+    let mut spans = vec![];
+    let mut used = 0;
+    for (i, (k, label)) in keys.iter().enumerate() {
+        let piece = (if i == 0 { 0 } else { gap.width() }) + k.width() + 1 + label.width();
+        if used + piece > budget {
+            break;
+        }
+        if i > 0 {
+            spans.push(Span::raw(gap));
+        }
+        spans.push(Span::styled(k.to_string(), t.plain()));
+        spans.push(Span::styled(format!(" {label}"), t.dimmed()));
+        used += piece;
+    }
+    Line::from(spread(spans, right, w))
+}
+
+fn centered_note(frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
+    let h = lines.len() as u16;
+    let y = area.y + area.height.saturating_sub(h) / 2;
+    let rect = Rect {
+        y,
+        height: h.min(area.height),
+        ..area
+    };
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true }),
+        rect,
+    );
+}
+
+/// Lines `text` takes when greedily word-wrapped to `width` columns.
+pub fn wrapped_lines(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    let mut lines = 1;
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let w = word.width();
+        let need = if used == 0 { w } else { used + 1 + w };
+        if need <= width {
+            used = need;
+        } else {
+            lines += 1 + w.saturating_sub(1) / width;
+            used = if w > width { w % width } else { w };
+        }
+    }
+    lines
+}
+
+/// A thin square-bordered panel with an inset uppercase title.
+fn panel<'a>(title: &str, t: &Theme) -> Block<'a> {
+    Block::new()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(t.faintly())
+        .title(Span::styled(format!(" {title} "), t.dimmed()))
+        .padding(Padding::horizontal(1))
+}
+
+fn error_box(frame: &mut Frame, area: Rect, message: &str, t: &Theme) {
+    // Border and one column of padding on each side.
+    let chrome = 4u16;
+    let w = (message.width() as u16 + chrome)
+        .min(area.width.saturating_sub(2))
+        .max(20.min(area.width));
+    let text_w = w.saturating_sub(chrome) as usize;
+    let h = (wrapped_lines(message, text_w) as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + area.height.saturating_sub(h) / 2,
+        width: w,
+        height: h,
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::new().fg(t.bad))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(" CAN'T LOAD BEANS ", Style::new().fg(t.bad)));
+    let text = Paragraph::new(message.to_string())
+        .style(t.plain())
+        .wrap(Wrap { trim: true })
+        .block(block);
+    frame.render_widget(text, rect);
+}
+
+fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
+    let rows = [
+        ("↑ ↓  k j", "move"),
+        ("g G", "first / last"),
+        ("^u ^d", "half page"),
+        ("Tab ⇧Tab", "next / prev section"),
+        ("Enter", "start agent or jump to it"),
+        ("n", "next agent that needs you"),
+        ("z", "show / hide done"),
+        ("r", "reload now"),
+        ("q", "quit"),
+    ];
+    let lines: Vec<Line> = rows
+        .iter()
+        .map(|(k, v)| {
+            Line::from(vec![
+                Span::styled(format!("{k:<10}"), t.plain()),
+                Span::styled(v.to_string(), t.dimmed()),
+            ])
+        })
+        .collect();
+    let w = 40.min(area.width);
+    let h = (lines.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let block = panel("KEYS", t)
+        .border_style(Style::new().fg(t.accent))
+        .title_bottom(Span::styled(" any key closes ", t.dimmed()))
+        .style(Style::new().bg(t.bg));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
+fn agent_glyph(t: &Theme, state: Option<&AgentState>, now: i64) -> (&'static str, Style) {
+    match state {
+        None => ("◌", Style::new().fg(t.accent)),
+        Some(AgentState::Working) => (SPINNER[now.rem_euclid(4) as usize], Style::new().fg(t.accent)),
+        Some(AgentState::Blocked) => ("⚑", Style::new().fg(t.warn).add_modifier(Modifier::BOLD)),
+        Some(AgentState::Error) => ("✗", Style::new().fg(t.bad).add_modifier(Modifier::BOLD)),
+        Some(AgentState::Done) => ("✓", Style::new().fg(t.ok)),
+        Some(AgentState::Idle) => ("·", t.dimmed()),
+    }
+}
+
+/// The agent slot at a card's right edge: two cells, blank without an agent.
+fn agent_slot(t: &Theme, agent: Option<&Agent>, now: i64) -> Span<'static> {
+    let Some(agent) = agent else { return Span::raw("  ") };
+    if agent.block_id.is_empty() {
+        // A team still starting: a dim spinner until its worker is seated.
+        return Span::styled(format!("{} ", SPINNER[now.rem_euclid(4) as usize]), t.dimmed());
+    }
+    let (glyph, style) = agent_glyph(t, agent.status().map(|s| &s.state), now);
+    Span::styled(format!("{glyph} "), style)
+}
+
+/// What a waiting agent says, for cards in NEEDS YOU: its message, or its
+/// kind (permission, question, auth) when it sent none.
+fn waiting_text(status: &ProgramStatus) -> String {
+    let failed = status.state == AgentState::Error;
+    let what = status
+        .msg
+        .clone()
+        .or_else(|| status.kind.clone())
+        .unwrap_or_else(|| if failed { "failed".into() } else { "waiting".into() });
+    format!("{} {what}", if failed { "✗" } else { "⚑" })
+}
+
+fn waiting_style(t: &Theme, status: &ProgramStatus) -> Style {
+    Style::new().fg(if status.state == AgentState::Error {
+        t.bad
+    } else {
+        t.warn
+    })
+}
+
+/// A body row: a section header, one line of a card, or a note.
+struct Row {
+    line: Line<'static>,
+    card: Option<String>,
+}
+
+/// Pad a card line to full width and mark a selected card: accent bar,
+/// raised background, brighter bold text.
+fn finish(t: &Theme, mut spans: Vec<Span<'static>>, selected: bool, w: usize) -> Line<'static> {
+    let used = line_width(&spans);
+    if used < w {
+        spans.push(Span::raw(" ".repeat(w - used)));
+    }
+    if selected {
+        for (i, s) in spans.iter_mut().enumerate() {
+            s.style = s.style.bg(t.sel_bg);
+            if i == 0 {
+                continue;
+            }
+            if s.style.fg == Some(t.dim) {
+                s.style.fg = Some(t.text);
+            }
+            s.style = s.style.add_modifier(Modifier::BOLD);
+        }
+    }
+    Line::from(spans)
+}
+
+fn bar_span(t: &Theme, selected: bool) -> Span<'static> {
+    if selected {
+        Span::styled("▌", Style::new().fg(t.accent))
+    } else {
+        Span::raw(" ")
+    }
+}
+
+/// Narrow section header: `■ IN PROGRESS ───────── 2`.
+fn narrow_section(t: &Theme, kind: SectionKind, count: usize, show_done: bool, w: usize) -> Line<'static> {
+    let color = t.section(kind);
+    let left = vec![
+        Span::styled("■ ", Style::new().fg(color)),
+        Span::styled(
+            kind.title().to_string(),
+            Style::new().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+    ];
+    let tail = if kind == SectionKind::Done {
+        format!(" {count}  z {}", if show_done { "▾" } else { "▸" })
+    } else {
+        format!(" {count}")
+    };
+    let rule = w.saturating_sub(line_width(&left) + tail.width());
+    let mut spans = left;
+    spans.push(Span::styled("─".repeat(rule), t.faintly()));
+    spans.push(Span::styled(tail, t.dimmed()));
+    Line::from(spans)
+}
+
+fn narrow_card(
+    t: &Theme,
+    card: &Card,
+    kind: SectionKind,
+    selected: bool,
+    w: usize,
+    agent: Option<&Agent>,
+    now: i64,
+) -> [Line<'static>; 2] {
+    let dim = card.priority == Priority::Deferred;
+    let l1 = vec![
+        bar_span(t, selected),
+        Span::styled(card.kind.glyph().to_string(), Style::new().fg(t.section(kind))),
+        Span::raw(" "),
+        Span::styled(
+            truncate(&card.title, w.saturating_sub(4)),
+            if dim { t.dimmed() } else { t.plain() },
+        ),
+    ];
+    let sep = || Span::styled(" · ", t.faintly());
+    let mut meta = vec![
+        bar_span(t, selected),
+        Span::raw("  "),
+        Span::styled(card.short_id.clone(), t.dimmed()),
+        sep(),
+    ];
+    if let Some(status) = agent.and_then(Agent::status).filter(|s| s.state.needs_you()) {
+        // A waiting card's second line is what its agent asks.
+        let room = w.saturating_sub(line_width(&meta) + 3);
+        meta.push(Span::styled(
+            truncate(&waiting_text(status), room),
+            waiting_style(t, status),
+        ));
+    } else {
+        meta.push(Span::styled(card.kind.label().to_string(), t.dimmed()));
+        if let Some(m) = priority_mark(&card.priority) {
+            meta.push(sep());
+            meta.push(Span::styled(m, priority_style(t, &card.priority)));
+        }
+        if let Some(s) = &card.odd_status {
+            meta.push(sep());
+            meta.push(Span::styled(s.clone(), Style::new().fg(t.warn)));
+        }
+        if let Some(b) = &card.blocker {
+            meta.push(sep());
+            meta.push(Span::styled(format!("⛓ {b}"), Style::new().fg(t.warn)));
+        }
+        meta.push(sep());
+        meta.push(Span::styled(card.age.clone(), t.dimmed()));
+    }
+    let meta = spread(meta, vec![agent_slot(t, agent, now)], w);
+    [finish(t, l1, selected, w), finish(t, meta, selected, w)]
+}
+
+fn nothing_next(app: &App, w: usize) -> String {
+    let mut note = String::from("  Nothing up next.");
+    if !app.selection.show_done && app.board.counts.done > 0 {
+        note.push_str(&format!(" z shows {} done.", app.board.counts.done));
+    }
+    truncate(&note, w)
+}
+
+/// The agent a card shows: its live agent, or a placeholder while its team starts.
+fn card_agent<'a>(app: &'a App, id: &str, starting: &'a Agent) -> Option<&'a Agent> {
+    app.agents
+        .get(id)
+        .or_else(|| app.launching.as_ref().filter(|l| l.bean == id).map(|_| starting))
+}
+
+fn narrow_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
+    let t = &app.theme;
+    let starting = Agent::default();
+    let show_done = app.selection.show_done;
+    let selected = app.selection.selected.as_deref();
+    let mut rows = vec![];
+    for section in &app.board.sections {
+        let n = section.cards.len();
+        if n == 0 && section.kind != SectionKind::UpNext {
+            continue;
+        }
+        if !rows.is_empty() {
+            rows.push(Row {
+                line: Line::raw(""),
+                card: None,
+            });
+        }
+        rows.push(Row {
+            line: narrow_section(t, section.kind, n, show_done, w),
+            card: None,
+        });
+        if section.kind == SectionKind::UpNext && n == 0 {
+            rows.push(Row {
+                line: Line::from(Span::styled(nothing_next(app, w), t.dimmed())),
+                card: None,
+            });
+            continue;
+        }
+        if section.kind == SectionKind::Done && !show_done {
+            continue;
+        }
+        for card in &section.cards {
+            let sel = selected == Some(card.id.as_str());
+            for line in narrow_card(t, card, section.kind, sel, w, card_agent(app, &card.id, &starting), now) {
+                rows.push(Row {
+                    line,
+                    card: Some(card.id.clone()),
+                });
+            }
+        }
+    }
+    rows
+}
+
+/// Column widths of the wide board table, for a given inner width.
+struct Cols {
+    id: usize,
+    title: usize,
+    blocker: bool,
+}
+
+const PRIO_W: usize = 10;
+const BLOCK_W: usize = 8;
+const PARENT_W: usize = 7;
+const AGE_W: usize = 4;
+
+fn cols(app: &App, w: usize) -> Cols {
+    let cards = || app.board.sections.iter().flat_map(|s| &s.cards);
+    let id = cards().map(|c| c.id.width()).max().unwrap_or(4);
+    // The blocker column only takes room when some card has something to show in it.
+    let blocker = cards().any(|c| c.blocker.is_some() || c.odd_status.is_some());
+    let blocker_w = if blocker { BLOCK_W + 2 } else { 0 };
+    let fixed = 3 + id + 2 + 2 + PRIO_W + blocker_w + PARENT_W + 2 + AGE_W + 1 + 2;
+    Cols {
+        id,
+        title: w.saturating_sub(fixed).max(10),
+        blocker,
+    }
+}
+
+fn wide_header(t: &Theme, c: &Cols, w: usize) -> Line<'static> {
+    let mut s = format!(
+        "   {}  {}  {}",
+        fit("BEAN", c.id),
+        fit("TITLE", c.title),
+        fit("PRIORITY", PRIO_W)
+    );
+    if c.blocker {
+        s.push_str(&fit("BLOCKED", BLOCK_W));
+        s.push_str("  ");
+    }
+    s.push_str(&fit("PARENT", PARENT_W));
+    s.push_str("  ");
+    s.push_str(&fit_right("AGE", AGE_W));
+    Line::from(Span::styled(fit(&s, w), t.dimmed()))
+}
+
+fn wide_section(t: &Theme, kind: SectionKind, count: usize, show_done: bool, w: usize) -> Line<'static> {
+    let color = t.section(kind);
+    let left = vec![
+        Span::styled(" ■ ", Style::new().fg(color)),
+        Span::styled(
+            kind.title().to_string(),
+            Style::new().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("  {count}"), t.dimmed()),
+    ];
+    let right = if kind == SectionKind::Done {
+        vec![Span::styled(
+            format!("z {}", if show_done { "▾" } else { "▸" }),
+            t.dimmed(),
+        )]
+    } else {
+        vec![]
+    };
+    Line::from(spread(left, right, w))
+}
+
+/// Everything one wide row needs besides the card itself.
+struct RowCtx<'a> {
+    t: &'a Theme,
+    c: &'a Cols,
+    w: usize,
+    now: i64,
+}
+
+fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: Option<&Agent>) -> Line<'static> {
+    let (t, c) = (x.t, x.c);
+    let dim = card.priority == Priority::Deferred;
+    let mut spans = vec![
+        bar_span(t, selected),
+        Span::styled(card.kind.glyph().to_string(), Style::new().fg(t.section(kind))),
+        Span::raw(" "),
+        Span::styled(fit(&card.id, c.id), t.dimmed()),
+        Span::raw("  "),
+    ];
+    let title_style = if dim { t.dimmed() } else { t.plain() };
+    match agent.and_then(Agent::status).filter(|s| s.state.needs_you()) {
+        Some(status) => {
+            // Title and the agent's question share the title column.
+            let ask = format!("  {}", waiting_text(status));
+            let ask_w = ask.width().min(c.title / 2);
+            spans.push(Span::styled(fit(&card.title, c.title - ask_w), title_style));
+            spans.push(Span::styled(fit(&ask, ask_w), waiting_style(t, status)));
+        }
+        None => spans.push(Span::styled(fit(&card.title, c.title), title_style)),
+    }
+    spans.push(Span::raw("  "));
+    spans.push(Span::styled(
+        fit(card.priority.label(), PRIO_W),
+        priority_style(t, &card.priority),
+    ));
+    if c.blocker {
+        let blocker = card
+            .blocker
+            .as_ref()
+            .map(|b| format!("⛓ {b}"))
+            .or_else(|| card.odd_status.clone());
+        spans.push(Span::styled(
+            fit(blocker.as_deref().unwrap_or(""), BLOCK_W),
+            Style::new().fg(t.warn),
+        ));
+        spans.push(Span::raw("  "));
+    }
+    let parent = card.parent.as_ref().map(|p| format!("↑ {p}")).unwrap_or_default();
+    spans.push(Span::styled(fit(&parent, PARENT_W), t.dimmed()));
+    spans.push(Span::raw("  "));
+    spans.push(Span::styled(fit_right(&card.age, AGE_W), t.dimmed()));
+    spans.push(Span::raw(" "));
+    spans.push(agent_slot(t, agent, x.now));
+    finish(t, spans, selected, x.w)
+}
+
+fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
+    let t = app.theme;
+    let block = panel("BOARD", &t);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.height < 2 {
+        return;
+    }
+    let w = inner.width as usize;
+    let c = cols(app, w);
+    frame.render_widget(Paragraph::new(wide_header(&t, &c, w)), Rect { height: 1, ..inner });
+    let list = Rect {
+        y: inner.y + 1,
+        height: inner.height - 1,
+        ..inner
+    };
+    let ctx = RowCtx { t: &t, c: &c, w, now };
+
+    let show_done = app.selection.show_done;
+    let selected = app.selection.selected.clone();
+    let starting = Agent::default();
+    let mut rows = vec![];
+    for section in &app.board.sections {
+        let n = section.cards.len();
+        if n == 0 && section.kind != SectionKind::UpNext {
+            continue;
+        }
+        rows.push(Row {
+            line: wide_section(&t, section.kind, n, show_done, w),
+            card: None,
+        });
+        if section.kind == SectionKind::UpNext && n == 0 {
+            rows.push(Row {
+                line: Line::from(Span::styled(nothing_next(app, w), t.dimmed())),
+                card: None,
+            });
+            continue;
+        }
+        if section.kind == SectionKind::Done && !show_done {
+            continue;
+        }
+        for card in &section.cards {
+            let sel = selected.as_deref() == Some(card.id.as_str());
+            let line = wide_card(&ctx, card, section.kind, sel, card_agent(app, &card.id, &starting));
+            rows.push(Row {
+                line,
+                card: Some(card.id.clone()),
+            });
+        }
+    }
+    draw_rows(frame, list, app, rows);
+}
+
+fn state_word(state: Option<&AgentState>) -> &'static str {
+    match state {
+        None => "no status",
+        Some(AgentState::Working) => "working",
+        Some(AgentState::Blocked) => "needs you",
+        Some(AgentState::Error) => "failed",
+        Some(AgentState::Done) => "done",
+        Some(AgentState::Idle) => "idle",
+    }
+}
+
+fn side_panel(frame: &mut Frame, area: Rect, app: &App, now: i64) {
+    let t = &app.theme;
+    let mut agents: Vec<(&String, &Agent)> = app.agents.iter().collect();
+    let starting = Agent::default();
+    if let Some(l) = &app.launching {
+        agents.push((&l.bean, &starting));
+    }
+    agents.sort_by(|a, b| b.1.needs_you().cmp(&a.1.needs_you()).then(a.0.cmp(b.0)));
+    let agents_h = (agents.len().clamp(1, 6) as u16 + 2).min(area.height);
+    let top = Rect {
+        height: agents_h,
+        ..area
+    };
+    let block = panel("AGENTS", t);
+    let inner = block.inner(top);
+    frame.render_widget(block, top);
+    let w = inner.width as usize;
+    let lines: Vec<Line> = if agents.is_empty() {
+        vec![Line::from(Span::styled(
+            truncate("none yet · ⏎ on a bean starts one", w),
+            t.dimmed(),
+        ))]
+    } else {
+        agents
+            .iter()
+            .take(inner.height as usize)
+            .map(|(bean, agent)| {
+                let status = agent.status();
+                let state = status.map(|s| &s.state);
+                let (glyph, style) = if agent.block_id.is_empty() {
+                    (SPINNER[now.rem_euclid(4) as usize], t.dimmed())
+                } else {
+                    agent_glyph(t, state, now)
+                };
+                let state_text = if agent.block_id.is_empty() {
+                    "starting"
+                } else {
+                    state_word(state)
+                };
+                let short = crate::board::short_id(bean, app.prefix.as_deref());
+                let left = vec![
+                    Span::styled(format!("{glyph} "), style),
+                    Span::styled(format!("{short:<6}"), t.plain()),
+                    Span::styled(format!("{state_text:<10}"), style),
+                ];
+                let msg = status.and_then(|s| s.msg.clone()).unwrap_or_else(|| {
+                    if agent.task.is_some() {
+                        "team".to_string()
+                    } else {
+                        String::new()
+                    }
+                });
+                let room = w.saturating_sub(line_width(&left));
+                let mut spans = left;
+                spans.push(Span::styled(truncate(&msg, room), t.dimmed()));
+                Line::from(spans)
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), inner);
+
+    if area.height <= agents_h {
+        return;
+    }
+    let bottom = Rect {
+        y: area.y + agents_h,
+        height: area.height - agents_h,
+        ..area
+    };
+    let block = panel("EVENTS", t);
+    let inner = block.inner(bottom);
+    frame.render_widget(block, bottom);
+    let w = inner.width as usize;
+    let lines: Vec<Line> = if app.events.is_empty() {
+        vec![Line::from(Span::styled("quiet so far", t.dimmed()))]
+    } else {
+        let skip = app.events.len().saturating_sub(inner.height as usize);
+        app.events
+            .iter()
+            .skip(skip)
+            .map(|e| {
+                let (glyph, color) = match e.mark {
+                    Mark::Started => ("▲", t.accent),
+                    Mark::Working => ("◐", t.accent),
+                    Mark::Blocked => ("⚑", t.warn),
+                    Mark::Error => ("✗", t.bad),
+                    Mark::Done => ("✓", t.ok),
+                    Mark::Idle => ("·", t.dim),
+                    Mark::Closed => ("◆", t.dim),
+                };
+                let left = vec![
+                    Span::styled(format!("{} ", clock(e.at, app.tz_offset)), t.dimmed()),
+                    Span::styled(format!("{glyph} "), Style::new().fg(color)),
+                    Span::styled(format!("{:<6}", e.bean), t.plain()),
+                ];
+                let room = w.saturating_sub(line_width(&left));
+                let mut spans = left;
+                spans.push(Span::styled(truncate(&e.text, room), t.dimmed()));
+                Line::from(spans)
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_rows(frame: &mut Frame, area: Rect, app: &mut App, rows: Vec<Row>) {
+    let h = area.height as usize;
+    let selected = app.selection.selected.clone();
+    let sel_range = selected.as_deref().and_then(|s| {
+        let first = rows.iter().position(|r| r.card.as_deref() == Some(s))?;
+        let last = rows.iter().rposition(|r| r.card.as_deref() == Some(s))?;
+        Some((first, last))
+    });
+    let mut offset = scroll_offset(app.scroll, sel_range, h, rows.len());
+    // Never start the view on a card's second line when one more row of
+    // scroll still keeps the selection on screen.
+    while offset > 0
+        && offset < rows.len()
+        && rows[offset].card.is_some()
+        && rows[offset].card == rows[offset - 1].card
+        && sel_range.is_none_or(|(first, _)| offset < first)
+    {
+        offset += 1;
+    }
+    app.scroll = offset;
+    let lines: Vec<Line> = rows.into_iter().skip(offset).take(h).map(|r| r.line).collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// First row to draw: the previous offset, moved only as far as needed to
+/// show the selected card (rows `first..=last`) and the row above it.
+pub fn scroll_offset(current: usize, selected: Option<(usize, usize)>, height: usize, total: usize) -> usize {
+    if height == 0 || total <= height {
+        return 0;
+    }
+    let max_off = total - height;
+    let mut off = current.min(max_off);
+    if let Some((first, last)) = selected {
+        let top = first.saturating_sub(1);
+        if top < off {
+            off = top;
+        }
+        if last + 1 > off + height {
+            off = last + 1 - height;
+        }
+    }
+    off.min(max_off)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_respects_display_width() {
+        assert_eq!(truncate("hello", 10), "hello");
+        assert_eq!(truncate("hello world", 6), "hello…");
+        assert_eq!(truncate("日本語のタイトル", 7), "日本語…");
+        assert_eq!(truncate("日本語", 6), "日本語");
+        assert_eq!(truncate("abc", 0), "");
+        assert_eq!(truncate_left("~/projects/beandeck/tests", 12), "…ndeck/tests");
+        assert_eq!(truncate_left("~/a", 12), "~/a");
+        assert_eq!(fit("ab", 4), "ab  ");
+        assert_eq!(fit("日本語", 5), "日本…");
+        assert_eq!(fit_right("7h", 4), "  7h");
+    }
+
+    #[test]
+    fn bar_widths_are_proportional_exact_and_animate() {
+        assert_eq!(bar_widths(&[1, 1, 2], 8, 1.0), [2, 2, 4]);
+        assert_eq!(bar_widths(&[1, 1, 1], 10, 1.0).iter().sum::<usize>(), 10);
+        assert_eq!(bar_widths(&[0, 3, 0], 9, 1.0), [0, 9, 0]);
+        assert_eq!(bar_widths(&[1, 1], 10, 0.5), [3, 2]);
+        assert_eq!(bar_widths(&[1, 1], 10, 0.0), [0, 0]);
+        assert_eq!(bar_widths(&[0, 0], 10, 1.0), [0, 0]);
+    }
+
+    #[test]
+    fn clock_shows_local_wall_time() {
+        assert_eq!(clock(1_796_713_200, 0), "07:00:00");
+        assert_eq!(clock(1_796_713_200, -5 * 3600), "02:00:00");
+        assert_eq!(clock(59, -3600), "23:00:59");
+    }
+
+    #[test]
+    fn easing_lands_on_one_and_starts_fast() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert_eq!(ease(7.0), 1.0);
+        assert!(ease(0.25) > 0.25);
+    }
+
+    #[test]
+    fn wrapped_line_count_matches_greedy_word_wrap() {
+        assert_eq!(wrapped_lines("", 10), 1);
+        assert_eq!(wrapped_lines("one two three", 13), 1);
+        assert_eq!(wrapped_lines("one two three", 7), 2);
+        assert_eq!(wrapped_lines("one two three", 5), 3);
+        assert_eq!(wrapped_lines("abcdefghijkl x", 5), 4, "long words split across lines");
+    }
+
+    #[test]
+    fn scroll_keeps_the_selection_visible() {
+        assert_eq!(scroll_offset(7, Some((50, 51)), 10, 5), 0, "everything fits");
+        assert_eq!(scroll_offset(0, None, 10, 100), 0);
+        assert_eq!(scroll_offset(0, Some((1, 2)), 10, 100), 0);
+        assert_eq!(scroll_offset(0, Some((8, 9)), 10, 100), 0, "already visible: no jump");
+        assert_eq!(scroll_offset(0, Some((10, 11)), 10, 100), 2, "scrolls just enough");
+        assert_eq!(
+            scroll_offset(40, Some((30, 31)), 10, 100),
+            29,
+            "row above stays visible"
+        );
+        assert_eq!(scroll_offset(0, Some((98, 99)), 10, 100), 90, "clamped at the end");
+        assert_eq!(scroll_offset(95, None, 10, 100), 90);
+    }
+}

@@ -1,0 +1,1 @@
+{"records":[{"state":"blocked","kind":"permission","app":"fake-agent","effective_app":"fake-agent","msg":"Allow edits for demo-f3c0?","updated_at":"2026-12-08T02:30:01.509463-05:00","owner":{"pid":4242,"name":"bash"}}]}

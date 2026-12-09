@@ -1,0 +1,40 @@
+ BEANS / sample               ● LOADING
+ ──────────────────────────────────────
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   Loading beans from ~/projects/demo…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ q quit
