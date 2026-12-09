@@ -72,7 +72,7 @@ impl fmt::Display for TeamError {
             Self::NotInstalled { bin } => {
                 write!(
                     f,
-                    "team lead not found at {bin}. Set TRELLIS_TEAM_BIN to rex-team.sh, then press Enter again."
+                    "no team lead at {bin}: set TRELLIS_TEAM_BIN to rex-team.sh, or run trellis --demo for a stand-in agent"
                 )
             }
             Self::Failed { code, message } if code == "tier_mismatch" => write!(
@@ -615,7 +615,13 @@ mod tests {
             openusage: None,
             safe: false,
         };
-        assert!(matches!(lead.status("tr-x"), Err(TeamError::NotInstalled { .. })));
+        let missing = lead.status("tr-x").unwrap_err();
+        assert!(matches!(missing, TeamError::NotInstalled { .. }));
+        let says = missing.to_string();
+        assert!(
+            says.contains("TRELLIS_TEAM_BIN") && says.contains("trellis --demo"),
+            "{says}"
+        );
         assert_eq!(lead.down("lead-cutover").unwrap_err().code(), "not_trellis");
     }
 

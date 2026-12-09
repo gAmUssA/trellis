@@ -42,7 +42,7 @@ start_trellis() {
     exit 1
   fi
   block=$(rexc -s "$DEMO_SESSION" run --json --focus=false --label "$3" -- \
-    "$root/target/release/trellis" "$root/tests/fixtures/sample" |
+    "$root/target/release/trellis" --demo "$root/tests/fixtures/sample" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["block_ids"][0])')
   rexc -s "$DEMO_SESSION" block call -b "$block" resize "{\"columns\":$1,\"rows\":$2}" >/dev/null
   echo "$block"
@@ -73,7 +73,7 @@ main() {
   trap cleanup EXIT
 
   local created
-  created=$(rexc session new "trellis-live-demo-$$" --json -- "$root/target/release/trellis" "$root/tests/fixtures/sample")
+  created=$(rexc session new "trellis-live-demo-$$" --json -- "$root/target/release/trellis" --demo "$root/tests/fixtures/sample")
   DEMO_SESSION=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
   TRELLIS_BLOCK=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["initial_windows"][0]["block_ids"][0])')
   rexc -s "$DEMO_SESSION" block call -b "$TRELLIS_BLOCK" resize "{\"columns\":$cols,\"rows\":$rows}" >/dev/null

@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod board;
+pub mod cli;
 pub mod dispatch;
 pub mod model;
 pub mod rex;

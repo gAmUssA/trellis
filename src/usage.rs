@@ -241,6 +241,8 @@ pub fn read_via_lead(lead: &dyn crate::team::TeamLead, openusage_bin: &str) -> U
                 source: Source::Lead,
             };
         }
+        // No lead installed is the plain openusage case, not a lead failure.
+        Err(why) if why == "not_installed" => return read(openusage_bin),
         Err(why) => why,
     };
     Usage {
@@ -567,5 +569,18 @@ mod tests {
         );
         assert_eq!(older.source, Source::OpenusageAfterLead("no_usage".into()));
         assert_eq!(older.error.as_deref(), Some("openusage not found"));
+    }
+
+    #[test]
+    fn with_no_lead_installed_usage_is_plain_openusage_not_a_lead_failure() {
+        let absent = crate::team::CliTeam {
+            bin: "/nonexistent/rex-team.sh".into(),
+            home: std::env::temp_dir(),
+            openusage: None,
+            safe: true,
+        };
+        let usage = read_via_lead(&absent, "/nonexistent/openusage");
+        assert_eq!(usage.source, Source::Openusage);
+        assert_eq!(usage.error.as_deref(), Some("openusage not found"));
     }
 }

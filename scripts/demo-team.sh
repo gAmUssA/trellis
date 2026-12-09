@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prove team dispatch end to end in Rex: a throwaway fixture, `trellis --team`
+# Prove team dispatch end to end in Rex: a throwaway fixture, plain `trellis`
 # in a split, Enter on demo-f3c0 starts a team through TRELLIS_TEAM_BIN (the
 # fake team lead by default), the card follows the worker's status, Enter
 # again focuses the team's worker, X X closes the team. Each step is
@@ -84,7 +84,7 @@ main() {
   local created
   created=$(rexc session new "trellis-demo-$$" --json --cwd "$FIXTURE" \
     --env "TRELLIS_TEAM_BIN=$TEAM_BIN" --env "TRELLIS_TEAM_HOME=$TEAM_HOME" -- \
-    "$root/target/release/trellis" --team "$FIXTURE")
+    "$root/target/release/trellis" "$FIXTURE")
   DEMO_SESSION=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
   TRELLIS_BLOCK=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["initial_windows"][0]["block_ids"][0])')
   rexc -s "$DEMO_SESSION" block call -b "$TRELLIS_BLOCK" resize "{\"columns\":$cols,\"rows\":$rows}" >/dev/null

@@ -146,7 +146,7 @@ main() {
   created=$(rexc session new "trellis-proof-$$" --json --cwd "$FIXTURE" \
     --env "TRELLIS_TEAM_BIN=$TEAM_BIN" --env "TRELLIS_TEAM_HOME=$TEAM_HOME" \
     --env "TRELLIS_TEAM_AGENT=${TRELLIS_TEAM_AGENT:-claude}" ${extra[@]+"${extra[@]}"} -- \
-    "$root/target/release/trellis" --team --select "$BEAN" "$FIXTURE")
+    "$root/target/release/trellis" --select "$BEAN" "$FIXTURE")
   DEMO_SESSION=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')
   TRELLIS_BLOCK=$(printf '%s' "$created" | python3 -c 'import json,sys; print(json.load(sys.stdin)["initial_windows"][0]["block_ids"][0])')
   rexc -s "$DEMO_SESSION" block call -b "$TRELLIS_BLOCK" resize '{"columns":130,"rows":36}' >/dev/null

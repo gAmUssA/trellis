@@ -174,7 +174,7 @@ fn rex_lua_loads_as_an_init_file() {
         "{report}{}",
         String::from_utf8_lossy(&check.stderr)
     );
-    assert!(report.contains("actions: 2"), "{report}");
+    assert!(report.contains("actions: 3"), "{report}");
     assert!(report.contains("bindings: 1"), "{report}");
     assert!(!report.to_lowercase().contains("error"), "{report}");
 }
