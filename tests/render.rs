@@ -351,7 +351,7 @@ fn usage_strip_shows_known_figures_and_marks_stale_ones_unknown() {
     both("usage", &mut app);
     let text = render_text(&mut app, 130, 30);
     let (_, strip) = row_with(&text, "USAGE");
-    assert!(strip.contains("claude █····· 19% wk"), "{strip}");
+    assert!(strip.contains("claude █····· 15% wk"), "{strip}");
     assert!(
         strip.contains("gemini ? stale"),
         "stale is unknown, never free: {strip}"
@@ -369,10 +369,10 @@ fn usage_strip_shows_the_lead_s_readings_and_why_one_is_unknown() {
     });
     let (_, strip) = row_with(&render_text(&mut app, 130, 30), "USAGE");
     assert!(strip.contains("agy ? stale"), "{strip}");
-    assert!(strip.contains("claude █····· 22% wk"), "{strip}");
+    assert!(strip.contains("claude █····· 15% wk"), "{strip}");
     assert!(!strip.contains(" pi "), "pi runs locally and has no usage: {strip}");
     let (_, narrow) = row_with(&render_text(&mut app, 40, 30), "USE");
-    assert!(narrow.contains("agy ? · claude 22%"), "{narrow}");
+    assert!(narrow.contains("agy ? · claude 15%"), "{narrow}");
 }
 
 #[test]

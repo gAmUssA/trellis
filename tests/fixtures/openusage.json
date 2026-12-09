@@ -8,11 +8,11 @@
     "geminiWeekly": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 26.56,
+     "remaining": 36.0,
      "resetsAt": "2026-12-14T18:54:25.000Z",
      "unit": "percent",
-     "used": 73.44,
-     "utilization": 0.73,
+     "used": 64.0,
+     "utilization": 0.64,
      "windowSeconds": 604800
     }
    },
@@ -21,16 +21,16 @@
   "claude@00000000": {
    "expiresAt": "2026-12-08T07:05:00.000Z",
    "fetchedAt": "2026-12-08T06:55:00.000Z",
-   "plan": "Ultra",
+   "plan": "Plan",
    "resources": {
     "fable": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 95,
+     "remaining": 92,
      "resetsAt": "2026-12-14T14:59:59.000Z",
      "unit": "percent",
-     "used": 5,
-     "utilization": 0.05,
+     "used": 8,
+     "utilization": 0.08,
      "windowSeconds": 604800
     },
     "rateLimitResets": {
@@ -48,11 +48,11 @@
     "weekly": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 81,
+     "remaining": 85,
      "resetsAt": "2026-12-14T14:59:59.000Z",
      "unit": "percent",
-     "used": 19,
-     "utilization": 0.19,
+     "used": 15,
+     "utilization": 0.15,
      "windowSeconds": 604800
     }
    },
@@ -61,7 +61,7 @@
   "codex@00000000": {
    "expiresAt": "2026-12-08T07:05:00.000Z",
    "fetchedAt": "2026-12-08T06:55:00.000Z",
-   "plan": "Pro 100",
+   "plan": "Plan",
    "resources": {
     "rateLimitResets": {
      "available": 1,
@@ -74,11 +74,11 @@
     "weekly": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 41,
+     "remaining": 52,
      "resetsAt": "2026-12-14T04:59:44.000Z",
      "unit": "percent",
-     "used": 59,
-     "utilization": 0.59,
+     "used": 48,
+     "utilization": 0.48,
      "windowSeconds": 604800
     }
    },
@@ -87,16 +87,16 @@
   "copilot@00000000": {
    "expiresAt": "2026-12-08T07:05:00.000Z",
    "fetchedAt": "2026-12-08T06:55:00.000Z",
-   "plan": "Individual Max",
+   "plan": "Plan",
    "resources": {
     "premiumCredits": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 63,
+     "remaining": 67,
      "resetsAt": "2027-01-01T00:00:00.000Z",
      "unit": "percent",
-     "used": 37,
-     "utilization": 0.37,
+     "used": 33,
+     "utilization": 0.33,
      "windowSeconds": 2592000
     }
    },
@@ -105,7 +105,7 @@
   "cursor@00000000": {
    "expiresAt": "2026-12-08T07:05:00.000Z",
    "fetchedAt": "2026-12-08T06:55:00.000Z",
-   "plan": "Premium",
+   "plan": "Plan",
    "resources": {
     "credits": {
      "available": 0,
@@ -120,11 +120,11 @@
     "totalUsage": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 57.62,
+     "remaining": 72.5,
      "resetsAt": "2026-12-09T04:40:06.000Z",
      "unit": "percent",
-     "used": 42.38,
-     "utilization": 0.42,
+     "used": 27.5,
+     "utilization": 0.28,
      "windowSeconds": 604800
     }
    },
@@ -133,16 +133,16 @@
   "grok@00000000": {
    "expiresAt": "2026-12-08T07:05:00.000Z",
    "fetchedAt": "2026-12-08T06:55:00.000Z",
-   "plan": "SuperGrok",
+   "plan": "Plan",
    "resources": {
     "weekly": {
      "kind": "consumption",
      "limit": 100,
-     "remaining": 58,
+     "remaining": 48,
      "resetsAt": "2026-12-09T04:40:06.000Z",
      "unit": "percent",
-     "used": 42,
-     "utilization": 0.42,
+     "used": 52,
+     "utilization": 0.52,
      "windowSeconds": 604800
     }
    },

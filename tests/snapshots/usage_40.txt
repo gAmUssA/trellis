@@ -1,6 +1,6 @@
  BEANS / sample                  ● LIVE
  ──────────────────────────────────────
- USE claude 19% · codex 59% …
+ USE claude 15% · codex 48% …
  DOING   NEXT   BLOCK  DRAFT  DONE
  2       9      1      1      3
  ██████████████████████████████████████
