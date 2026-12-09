@@ -10,8 +10,6 @@
   ✦ Sections grouped by what to do ne…
     f3c0 · feature · 9h
 
- ■ UP NEXT ────────────────────────── 9
-  ✖ Board flickers on refresh
 ┌ KEYS ────────────────────────────────┐
 │ ↑ ↓  k j  move                       │
 │ g G       first / last               │
@@ -20,11 +18,13 @@
 │ Enter     start agent or jump to it  │
 │ n         next agent that needs you  │
 │ z         show / hide done           │
+│ 1-6       only that section; again:  │
+│ 0  Esc    all sections               │
+│ click     a count tile: only its sec │
+│ X X       close the bean's agent     │
 │ r         reload now                 │
 │ q         quit                       │
 └ any key closes ──────────────────────┘
-  ◇ Agent dispatch from a card
-    e2b0 · epic · 2w
   • A very long title that keeps goin…
     t7g0 · task · 2w
   • Several projects in one pane

@@ -1,7 +1,9 @@
 //! Application state and key handling. No I/O: the loop in `main` performs
 //! the `Command`s this returns.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 
 use std::collections::{HashMap, HashSet};
 
@@ -127,6 +129,25 @@ pub struct App {
     pub retro_needed: std::collections::HashSet<String>,
     /// Subscription usage per agent provider; `None` until first read.
     pub usage: Option<crate::usage::Usage>,
+    /// Where each count tile was last drawn, so a click can filter by it.
+    pub tiles: Vec<TileHit>,
+}
+
+/// A count tile on screen, in terminal cells: a click inside it filters the
+/// board to its section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileHit {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    pub kind: SectionKind,
+}
+
+impl TileHit {
+    pub fn contains(&self, column: u16, row: u16) -> bool {
+        (self.x..self.x + self.width).contains(&column) && (self.y..self.y + self.height).contains(&row)
+    }
 }
 
 impl App {
@@ -156,6 +177,7 @@ impl App {
             own_session: None,
             close_armed: None,
             retro_needed: std::collections::HashSet::new(),
+            tiles: vec![],
             usage: None,
         }
     }
@@ -187,6 +209,7 @@ impl App {
             own_session: None,
             close_armed: None,
             retro_needed: std::collections::HashSet::new(),
+            tiles: vec![],
             usage: None,
         }
     }
@@ -323,6 +346,9 @@ impl App {
             Some(i) => ids.get((i + 1) % ids.len())?,
             None => ids.first()?,
         };
+        if self.selection.filter.is_some_and(|f| f != SectionKind::NeedsYou) {
+            self.selection.filter = None;
+        }
         self.selection.selected = Some(next.clone());
         self.agents.get(next).map(|a| a.block_id.clone())
     }
@@ -344,6 +370,9 @@ impl App {
         match self.board.section_of(id) {
             Some(section) => {
                 self.selection.show_done |= section == SectionKind::Done;
+                if self.selection.filter.is_some_and(|f| f != section) {
+                    self.selection.filter = None;
+                }
                 self.selection.selected = Some(id.to_string());
                 true
             }
@@ -535,6 +564,15 @@ impl App {
                 self.selection.toggle_done(&self.board);
                 return None;
             }
+            KeyCode::Char(d @ '1'..='6') => {
+                let kind = SectionKind::ORDER[d as usize - '1' as usize];
+                self.selection.toggle_filter(&self.board, kind);
+                return None;
+            }
+            KeyCode::Char('0') | KeyCode::Esc => {
+                self.selection.set_filter(&self.board, None);
+                return None;
+            }
             KeyCode::Up | KeyCode::Char('k') => Move::Up(1),
             KeyCode::Down | KeyCode::Char('j') => Move::Down(1),
             KeyCode::Char('u') if ctrl => Move::Up(half),
@@ -548,6 +586,26 @@ impl App {
             _ => return None,
         };
         self.selection.apply(&self.board, mv);
+        None
+    }
+
+    /// A click on a count tile filters the board to that section (again
+    /// clears it); the wheel moves the selection.
+    pub fn on_mouse(&mut self, ev: MouseEvent) -> Option<Command> {
+        match ev.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if self.show_help {
+                    self.show_help = false;
+                    return None;
+                }
+                let kind = self.tiles.iter().find(|t| t.contains(ev.column, ev.row))?.kind;
+                self.close_armed = None;
+                self.selection.toggle_filter(&self.board, kind);
+            }
+            MouseEventKind::ScrollDown => self.selection.apply(&self.board, Move::Down(1)),
+            MouseEventKind::ScrollUp => self.selection.apply(&self.board, Move::Up(1)),
+            _ => {}
+        }
         None
     }
 }

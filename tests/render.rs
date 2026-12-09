@@ -382,3 +382,71 @@ fn usage_strip_says_unknown_when_openusage_is_missing() {
     let (_, strip) = row_with(&render_text(&mut app, 40, 30), "USE");
     assert_eq!(strip.trim_end(), " USE unknown · openusage not found");
 }
+
+fn click(app: &mut App, column: u16, row: u16) {
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    app.on_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+fn tile(app: &App, kind: trellis::board::SectionKind) -> trellis::app::TileHit {
+    *app.tiles.iter().find(|t| t.kind == kind).expect("that tile is drawn")
+}
+
+#[test]
+fn clicking_a_count_tile_shows_only_that_section_and_again_shows_all() {
+    use trellis::board::SectionKind;
+    // Tall enough that the blocked section is on screen without scrolling.
+    const TALL: u16 = 44;
+    let mut app = loaded();
+    let before = render_text(&mut app, WIDE.0, TALL);
+    assert!(before.contains("demo-t5e0") && before.contains("demo-f9i0"));
+    let blocked = tile(&app, SectionKind::Blocked);
+    let (row, line) = row_with(&before, "BLOCKED");
+    assert_eq!(row as u16, blocked.y, "the tile's area starts on its label row");
+    let label_at = line.find("BLOCKED").unwrap();
+    assert!(blocked.contains(line[..label_at].chars().count() as u16, blocked.y));
+
+    click(&mut app, blocked.x + 2, blocked.y + 1);
+    assert_eq!(app.selection.filter, Some(SectionKind::Blocked));
+    both("filter_blocked", &mut app);
+    let filtered = render_text(&mut app, WIDE.0, TALL);
+    assert!(filtered.contains("demo-f9i0"), "the blocked bean stays");
+    assert!(!filtered.contains("demo-t5e0"), "an up-next bean is hidden");
+    assert!(filtered.contains("showing blocked only"));
+    assert_eq!(app.selection.selected.as_deref(), Some("demo-f9i0"));
+
+    click(&mut app, 0, 0);
+    assert_eq!(
+        app.selection.filter,
+        Some(SectionKind::Blocked),
+        "a click off the tiles changes nothing"
+    );
+    let blocked = tile(&app, SectionKind::Blocked);
+    click(&mut app, blocked.x, blocked.y);
+    assert_eq!(app.selection.filter, None, "the same tile again shows everything");
+    assert!(render_text(&mut app, WIDE.0, TALL).contains("demo-t5e0"));
+}
+
+#[test]
+fn number_keys_filter_like_the_tiles_and_0_clears() {
+    use trellis::board::SectionKind;
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('6'));
+    assert_eq!(app.selection.filter, Some(SectionKind::Done));
+    let text = render_text(&mut app, NARROW.0, NARROW.1);
+    assert!(text.contains("done only · 0 all"), "{text}");
+    let done = tile(&app, SectionKind::Done);
+    assert!(done.width > 0, "the narrow strip registers tiles too");
+    press(&mut app, KeyCode::Char('3'));
+    assert_eq!(app.selection.filter, Some(SectionKind::UpNext));
+    press(&mut app, KeyCode::Char('0'));
+    assert_eq!(app.selection.filter, None);
+    press(&mut app, KeyCode::Char('4'));
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.selection.filter, None);
+}

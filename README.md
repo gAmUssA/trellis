@@ -64,11 +64,16 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `n` | select the next bean whose agent needs you and focus it |
 | `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays) |
 | `z` | show or hide done |
+| click a count tile | show only that section (IN PROGRESS, UP NEXT, …); click it again to show all |
+| `1`–`6` | the same from the keyboard, in tile order (`1` NEEDS YOU … `6` DONE) |
+| `0` / `Esc` | show all sections |
 | `r` | reload now (also retries after an error) |
 | `?` | key help |
 | `q`, `Ctrl-c` | quit |
 
 The board reloads by itself within a second of any bean file changing.
+trellis takes the mouse for tile clicks and the wheel; to select text in its
+pane, hold your terminal's selection modifier (Shift in most terminals).
 `--select BEAN_ID` starts with that bean selected.
 
 ## Agents

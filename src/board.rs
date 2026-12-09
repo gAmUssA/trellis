@@ -174,11 +174,13 @@ impl Board {
         self.sections.iter().all(|s| s.cards.is_empty()) && self.counts.scrapped == 0
     }
 
-    /// Card ids in screen order, honouring whether DONE is expanded.
-    pub fn visible_ids(&self, show_done: bool) -> Vec<&str> {
+    /// Card ids in screen order, honouring whether DONE is expanded and a
+    /// section filter; filtering to DONE shows it whatever `show_done` says.
+    pub fn visible_ids(&self, show_done: bool, filter: Option<SectionKind>) -> Vec<&str> {
         self.sections
             .iter()
-            .filter(|s| show_done || s.kind != SectionKind::Done)
+            .filter(|s| filter.is_none_or(|f| f == s.kind))
+            .filter(|s| show_done || filter == Some(SectionKind::Done) || s.kind != SectionKind::Done)
             .flat_map(|s| s.cards.iter().map(|c| c.id.as_str()))
             .collect()
     }
@@ -191,12 +193,14 @@ impl Board {
     }
 }
 
-/// Selection and DONE expansion. Kept by bean id so a refresh that reorders
-/// cards does not move the user's place.
+/// Selection, DONE expansion and the section filter. Kept by bean id so a
+/// refresh that reorders cards does not move the user's place.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
     pub selected: Option<String>,
     pub show_done: bool,
+    /// Only this section is shown, when set (a count tile was clicked).
+    pub filter: Option<SectionKind>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +217,7 @@ impl Selection {
     /// Re-anchor after a reload: keep the selected bean if still visible,
     /// otherwise fall back to the first visible card.
     pub fn reconcile(&mut self, board: &Board) {
-        let ids = board.visible_ids(self.show_done);
+        let ids = board.visible_ids(self.show_done, self.filter);
         let keep = self.selected.as_deref().is_some_and(|s| ids.contains(&s));
         if !keep {
             self.selected = ids.first().map(|s| s.to_string());
@@ -221,7 +225,7 @@ impl Selection {
     }
 
     pub fn apply(&mut self, board: &Board, mv: Move) {
-        let ids = board.visible_ids(self.show_done);
+        let ids = board.visible_ids(self.show_done, self.filter);
         if ids.is_empty() {
             self.selected = None;
             return;
@@ -263,6 +267,16 @@ impl Selection {
 
     pub fn toggle_done(&mut self, board: &Board) {
         self.show_done = !self.show_done;
+        self.reconcile(board);
+    }
+
+    /// Show only `kind`, or everything again when it is already the filter.
+    pub fn toggle_filter(&mut self, board: &Board, kind: SectionKind) {
+        self.set_filter(board, (self.filter != Some(kind)).then_some(kind));
+    }
+
+    pub fn set_filter(&mut self, board: &Board, filter: Option<SectionKind>) {
+        self.filter = filter;
         self.reconcile(board);
     }
 }
@@ -401,6 +415,7 @@ mod tests {
         let mut s = Selection {
             selected: Some("p-2".into()),
             show_done: false,
+            filter: None,
         };
         s.apply(&b, Move::NextSection);
         assert_eq!(s.selected.as_deref(), Some("p-3"));
@@ -429,6 +444,36 @@ mod tests {
         assert_eq!(ids(&b, SectionKind::NeedsYou), ["p-1", "p-2"]);
         assert!(ids(&b, SectionKind::InProgress).is_empty());
         assert_eq!((b.counts.needs_you, b.counts.in_progress, b.counts.done), (2, 0, 0));
+    }
+
+    #[test]
+    fn a_filter_shows_one_section_and_clicking_it_again_clears_it() {
+        let b = sample();
+        let mut s = Selection::default();
+        s.reconcile(&b);
+        s.toggle_filter(&b, SectionKind::InProgress);
+        assert_eq!(b.visible_ids(s.show_done, s.filter), ["p-1", "p-2"]);
+        s.apply(&b, Move::Last);
+        assert_eq!(s.selected.as_deref(), Some("p-2"), "moves stay inside the filter");
+        s.toggle_filter(&b, SectionKind::Draft);
+        assert_eq!(
+            s.selected.as_deref(),
+            Some("p-4"),
+            "the selection follows into the new filter"
+        );
+        s.toggle_filter(&b, SectionKind::Done);
+        assert_eq!(
+            b.visible_ids(s.show_done, s.filter),
+            ["p-5"],
+            "done shows while it is the filter"
+        );
+        assert!(!s.show_done);
+        s.toggle_filter(&b, SectionKind::Done);
+        assert_eq!(s.filter, None);
+        assert_eq!(b.visible_ids(s.show_done, s.filter), ["p-1", "p-2", "p-3", "p-4"]);
+        s.set_filter(&b, Some(SectionKind::Blocked));
+        assert!(b.visible_ids(s.show_done, s.filter).is_empty());
+        assert_eq!(s.selected, None, "an empty filter selects nothing");
     }
 
     #[test]
