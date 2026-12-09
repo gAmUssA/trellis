@@ -308,11 +308,11 @@ mod tests {
         let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["claude", "codex", "copilot", "gemini", "grok", "grok build"]);
         let claude = &p[0];
-        assert_eq!(claude.used, Some(0.19), "weekly 19% beats fable 5%");
+        assert_eq!(claude.used, Some(0.15), "weekly 15% beats fable 8%");
         assert_eq!(claude.window.as_deref(), Some("wk"));
-        assert_eq!(claude.plan.as_deref(), Some("Ultra"));
+        assert_eq!(claude.plan.as_deref(), Some("Plan"));
         assert_eq!(p[2].window.as_deref(), Some("mo"));
-        assert_eq!(p[5].used, Some(0.42), "the usd limits are ignored");
+        assert_eq!(p[5].used, Some(0.28), "the usd limits are ignored");
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
         assert!(gemini.stale);
         assert_eq!(gemini.known(NOW), None, "stale is unknown, never free");
         let claude = &p[0];
-        assert_eq!(claude.known(NOW), Some(0.19));
+        assert_eq!(claude.known(NOW), Some(0.15));
         assert_eq!(claude.known(claude.expires_at.unwrap()), None, "past its expiry");
         let mut no_expiry = claude.clone();
         no_expiry.expires_at = None;
@@ -364,7 +364,7 @@ mod tests {
         let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["agy", "claude", "codex", "copilot", "grok"], "pi has no usage");
         let claude = &p[1];
-        assert_eq!(claude.known(NOW), Some(0.22));
+        assert_eq!(claude.known(NOW), Some(0.15));
         assert_eq!(claude.window.as_deref(), Some("wk"));
         assert_eq!(claude.resets_at, parse_rfc3339("2026-12-14T14:59:59+00:00"));
         assert_eq!(p[3].window.as_deref(), Some("premium"));
