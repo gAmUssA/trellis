@@ -15,8 +15,8 @@ use crate::dispatch::STRIPPED_KEYS;
 /// Prefix of every task trellis creates; it never touches another task.
 pub const TASK_PREFIX: &str = "tr-";
 
-/// A project must carry this file at its root before trellis starts a team
-/// in it: teams run real agents, so only throwaway fixtures qualify for now.
+/// Marks a fixture made by scripts/make-team-fixture.sh, so the proof scripts
+/// delete only folders that carry it. trellis itself no longer requires it.
 pub const THROWAWAY_MARKER: &str = ".trellis-throwaway";
 
 /// The role trellis seats and briefs.
@@ -72,6 +72,10 @@ impl fmt::Display for TeamError {
                     "team lead not found at {bin}. Set TRELLIS_TEAM_BIN to rex-team.sh, then press Enter again."
                 )
             }
+            Self::Failed { code, message } if code == "tier_mismatch" => write!(
+                f,
+                "team lead {code}: {message}. The worker already runs in the other mode (TRELLIS_TEAM_SAFE); close its team (X X), then press Enter again."
+            ),
             Self::Failed { code, message } => write!(f, "team lead {code}: {message}"),
             Self::BadOutput { detail } => write!(f, "team lead returned output trellis cannot read ({detail})."),
         }
@@ -193,7 +197,8 @@ pub struct CliTeam {
     /// the lead's own default.
     pub openusage: Option<PathBuf>,
     /// Spawn workers with `--safe`: the agent keeps its approval prompts,
-    /// which trellis shows as needs you. Off, the lead starts it allow-all.
+    /// which trellis shows as needs you. Off (`TRELLIS_TEAM_SAFE=0`), the lead
+    /// starts it allow-all.
     pub safe: bool,
 }
 
@@ -215,10 +220,10 @@ pub fn default_lead(home: &Path) -> PathBuf {
         .unwrap_or_else(|| home.join(LEAD_PLACES[1]))
 }
 
-/// Whether an on/off setting such as `TRELLIS_TEAM_SAFE` is on: set, not
-/// empty and not `0`.
-pub fn flag_on(value: Option<&str>) -> bool {
-    value.is_some_and(|v| !v.is_empty() && v != "0")
+/// Whether workers keep their approval prompts, from `TRELLIS_TEAM_SAFE`:
+/// yes unless it is exactly `0`, the operator's explicit opt-out.
+pub fn safe_setting(value: Option<&str>) -> bool {
+    value != Some("0")
 }
 
 impl CliTeam {
@@ -357,17 +362,24 @@ pub fn closing_note(task: &str, bean_id: &str, title: &str, state: &str) -> Stri
     )
 }
 
-/// Why a project may not host a team, if it may not.
+/// Why a project may not host a team, if it may not: the lead makes git
+/// worktrees, so the project must sit in a git repository (a subdirectory or
+/// a linked worktree counts).
 pub fn project_refusal(root: &Path) -> Option<String> {
-    if !root.join(THROWAWAY_MARKER).is_file() {
-        return Some(format!(
-            "Teams run real agents, so trellis starts them only in throwaway projects (a {THROWAWAY_MARKER} file at the root). Use scripts/make-team-fixture.sh for one."
-        ));
+    let inside = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"true"));
+    if inside {
+        None
+    } else {
+        Some(format!(
+            "The team lead needs a git repository; run git init in {} first.",
+            root.display()
+        ))
     }
-    if !root.join(".git").exists() {
-        return Some("The team lead needs a git repository; run git init in the project first.".into());
-    }
-    None
 }
 
 /// The result of starting a team in the background.
@@ -579,24 +591,49 @@ mod tests {
     }
 
     #[test]
-    fn the_safe_setting_is_on_only_when_set_to_something_but_0() {
-        assert!(flag_on(Some("1")));
-        assert!(flag_on(Some("yes")));
-        assert!(!flag_on(Some("0")));
-        assert!(!flag_on(Some("")));
-        assert!(!flag_on(None));
+    fn workers_keep_their_prompts_unless_the_operator_sets_0() {
+        assert!(safe_setting(None), "unset keeps prompts");
+        assert!(safe_setting(Some("")));
+        assert!(safe_setting(Some("1")));
+        assert!(safe_setting(Some("no")));
+        assert!(!safe_setting(Some("0")), "only 0 turns them off");
     }
 
     #[test]
-    fn only_marked_git_projects_may_host_teams() {
-        let dir = std::env::temp_dir().join(format!("trellis-throwaway-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(project_refusal(&dir).unwrap().contains(THROWAWAY_MARKER));
-        std::fs::write(dir.join(THROWAWAY_MARKER), "").unwrap();
-        assert!(project_refusal(&dir).unwrap().contains("git"));
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        assert_eq!(project_refusal(&dir), None);
+    fn a_tier_mismatch_says_how_to_restart_the_worker() {
+        let e = TeamError::Failed {
+            code: "tier_mismatch".into(),
+            message: "dev runs allow-all; --safe asked".into(),
+        };
+        let text = e.to_string();
+        assert!(text.contains("dev runs allow-all"), "{text}");
+        assert!(text.contains("close its team (X X)"), "{text}");
+        let other = TeamError::Failed {
+            code: "x".into(),
+            message: "m".into(),
+        }
+        .to_string();
+        assert_eq!(other, "team lead x: m");
+    }
+
+    #[test]
+    fn any_git_project_may_host_a_team_but_not_a_plain_folder() {
+        let dir = std::env::temp_dir().join(format!("trellis-gate-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let plain = project_refusal(&dir);
+        let git = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(git.success());
+        let top = project_refusal(&dir);
+        let sub = project_refusal(&dir.join("sub"));
         std::fs::remove_dir_all(&dir).unwrap();
+        assert!(plain.unwrap().contains("git init"));
+        assert_eq!(top, None);
+        assert_eq!(sub, None, "a beans root below the repo top");
     }
 
     #[test]

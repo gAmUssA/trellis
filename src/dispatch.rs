@@ -569,10 +569,16 @@ mod tests {
         Dispatcher::new(rex, AgentProgram::fake(), cwd.to_path_buf(), Some(cfg))
     }
 
-    fn throwaway(name: &str) -> PathBuf {
+    fn git_project(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("trellis-dispatch-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        std::fs::write(dir.join(crate::team::THROWAWAY_MARKER), "").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let init = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(init.success());
         dir
     }
 
@@ -764,18 +770,18 @@ mod tests {
     }
 
     #[test]
-    fn team_mode_launches_only_in_throwaway_git_projects() {
+    fn team_mode_launches_only_in_git_projects() {
         let lead = Arc::new(FakeLead::default());
         let plain = std::env::temp_dir().join(format!("trellis-dispatch-plain-{}", std::process::id()));
         std::fs::create_dir_all(&plain).unwrap();
         let d = team_dispatcher(FakeRex::default(), lead.clone(), &plain);
         let c = card("demo-a1", Kind::Task);
         assert!(
-            matches!(d.activate(&c, SectionKind::UpNext, false), Outcome::Refused(why) if why.contains(".trellis-throwaway"))
+            matches!(d.activate(&c, SectionKind::UpNext, false), Outcome::Refused(why) if why.contains("git init"))
         );
         std::fs::remove_dir_all(&plain).unwrap();
 
-        let dir = throwaway("launch");
+        let dir = git_project("launch");
         let d = team_dispatcher(FakeRex::default(), lead, &dir);
         assert_eq!(
             d.activate(&c, SectionKind::UpNext, false),
@@ -809,7 +815,7 @@ mod tests {
         rex.sessions
             .borrow_mut()
             .insert("session:t".into(), vec![block("block:w", "renamed by the agent")]);
-        let dir = throwaway("jump");
+        let dir = git_project("jump");
         let d = team_dispatcher(rex, lead.clone(), &dir);
         assert!(
             d.agent_tabs().unwrap().is_empty(),
@@ -893,7 +899,7 @@ mod tests {
         rex.sessions
             .borrow_mut()
             .insert("session:t".into(), vec![block("block:w", "x")]);
-        let dir = throwaway("unlisted");
+        let dir = git_project("unlisted");
         let cfg = TeamCfg {
             lead: Arc::new(Unlisted(inner)),
             agent: "claude".into(),
@@ -922,7 +928,7 @@ mod tests {
             "session:t".into(),
             vec![block("block:s", "x"), block("block:l", "tr-demo-a1-dev")],
         );
-        let dir = throwaway("ids");
+        let dir = git_project("ids");
         let d = team_dispatcher(rex, lead.clone(), &dir);
         assert_eq!(d.agent_tabs().unwrap()["demo-a1"].block_id, "block:s");
 
@@ -944,7 +950,7 @@ mod tests {
     #[test]
     fn a_jump_that_cannot_switch_the_app_still_focuses_and_says_so() {
         let lead = Arc::new(FakeLead::default());
-        let dir = throwaway("noswitch");
+        let dir = git_project("noswitch");
         let d = team_dispatcher(
             FakeRex {
                 no_switch: true,
@@ -963,7 +969,7 @@ mod tests {
     fn a_lead_that_wants_a_retro_gets_one_only_through_close_with_retro() {
         let lead = Arc::new(FakeLead::default());
         *lead.wants_retro.lock().unwrap() = true;
-        let dir = throwaway("retro");
+        let dir = git_project("retro");
         let d = team_dispatcher(FakeRex::default(), lead.clone(), &dir);
         let agent = Agent::team("block:w", "session:t", "tr-demo-a1");
         assert!(matches!(d.close(&agent), Err(CloseError::RetroRequired(_))));
@@ -994,7 +1000,7 @@ mod tests {
             session: Some("session:from-down".into()),
             workers_left: Some(0),
         };
-        let dir = throwaway("down-session");
+        let dir = git_project("down-session");
         let d = team_dispatcher(FakeRex::default(), lead.clone(), &dir);
         let agent = Agent::team("block:w", "session:t", "tr-demo-a1");
         d.close(&agent).unwrap();

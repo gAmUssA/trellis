@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create a throwaway beans project for team dispatch: a copy of
 # tests/fixtures/sample outside this repo, its own git repository, and the
-# .trellis-throwaway marker trellis requires before it starts a team.
+# .trellis-throwaway marker, which the proof scripts check before deleting it.
 # Usage: scripts/make-team-fixture.sh [DIR]   (default: $TMPDIR/trellis-fixture-<time>)
 # Prints {"path": DIR}. Refuses a DIR that exists, so a run never reuses one.
 set -euo pipefail

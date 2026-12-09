@@ -22,12 +22,12 @@ there and in its parents, as beans does.
 
 --select BEAN_ID  start with that bean selected.
 --team  Enter starts an agent team through the Rex team lead instead of the
-        fake agent. Teams start only in throwaway projects (a .trellis-throwaway
-        file at the root). Settings:
+        fake agent, in any project inside a git repository. Settings:
           TRELLIS_TEAM_BIN    team lead CLI (default: coding-policy's rex-team.sh, from
                               ~/projects/coding-policy or its tessl install)
           TRELLIS_TEAM_HOME   its state home (default ~/.local/state/trellis/rex-team)
-          TRELLIS_TEAM_SAFE   1 starts workers with their approval prompts (default: allow-all)
+          TRELLIS_TEAM_SAFE   0 starts workers allow-all, with no approval prompts
+                              (default: they keep their prompts, shown as NEEDS YOU)
           TRELLIS_TEAM_AGENT  the developer's agent (default claude)
 
 Keys: arrows or j/k move, Enter start/jump, n next waiting, X X close agent,
@@ -69,7 +69,7 @@ fn team_cfg() -> TeamCfg {
             bin,
             home: state.clone(),
             openusage: std::env::var_os("TRELLIS_OPENUSAGE_BIN").map(PathBuf::from),
-            safe: team::flag_on(std::env::var("TRELLIS_TEAM_SAFE").ok().as_deref()),
+            safe: team::safe_setting(std::env::var("TRELLIS_TEAM_SAFE").ok().as_deref()),
         }),
         agent,
         brief_dir: state.join("briefs"),
