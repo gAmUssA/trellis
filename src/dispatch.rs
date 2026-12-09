@@ -194,7 +194,13 @@ impl<R: Rex> Dispatcher<R> {
         }
         for task in tasks {
             let Some(bean) = bean_of_task(&task) else { continue };
-            let Ok(status) = team.lead.status(&task) else { continue };
+            let status = match team.lead.status(&task) {
+                Ok(status) => status,
+                // A lead that timed out once would time out again for every
+                // other task; this refresh stops asking.
+                Err(e) if e.code() == "timeout" => break,
+                Err(_) => continue,
+            };
             let Some(worker) = status.workers.get(ROLE) else {
                 continue;
             };
@@ -482,6 +488,10 @@ mod tests {
         /// What `down` answers; the default is a lead before 2.6.0.
         down_out: Mutex<DownOut>,
         retros: Mutex<Vec<(String, String)>>,
+        /// Tasks whose `status` times out, like a hung lead.
+        hung: Mutex<Vec<String>>,
+        /// Every task `status` was asked about, in order.
+        asked: Mutex<Vec<String>>,
     }
 
     impl TeamLead for FakeLead {
@@ -495,6 +505,13 @@ mod tests {
             unreachable!()
         }
         fn status(&self, task: &str) -> Result<StatusOut, TeamError> {
+            self.asked.lock().unwrap().push(task.into());
+            if self.hung.lock().unwrap().iter().any(|t| t == task) {
+                return Err(TeamError::Failed {
+                    code: "timeout".into(),
+                    message: format!("status for {task} gave no answer"),
+                });
+            }
             self.status.lock().unwrap().get(task).cloned().ok_or(TeamError::Failed {
                 code: "no_task".into(),
                 message: task.into(),
@@ -798,6 +815,28 @@ mod tests {
         );
         assert!(d.rex.opened.borrow().is_empty(), "team mode opens no tab of its own");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_status_timeout_stops_the_refresh_from_asking_the_hung_lead_again() {
+        let lead = Arc::new(FakeLead::default());
+        for task in ["tr-demo-a1", "tr-demo-b2"] {
+            lead.status.lock().unwrap().insert(
+                task.into(),
+                StatusOut {
+                    task: task.into(),
+                    session: "session:t".into(),
+                    workers: worker(None),
+                },
+            );
+        }
+        lead.hung.lock().unwrap().push("tr-demo-a1".into());
+        let dir = git_project("hung");
+        let d = team_dispatcher(FakeRex::default(), lead.clone(), &dir);
+        let tabs = d.agent_tabs().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(tabs.is_empty(), "nothing is known about a hung lead's workers");
+        assert_eq!(*lead.asked.lock().unwrap(), ["tr-demo-a1"], "b2 was never asked");
     }
 
     #[test]

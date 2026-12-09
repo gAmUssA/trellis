@@ -5,8 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -226,8 +229,18 @@ pub fn safe_setting(value: Option<&str>) -> bool {
     value != Some("0")
 }
 
+/// How long a lead call may run before trellis kills it and reports a
+/// timeout. Quick reads run on the UI loop, so they get little: the lead's
+/// own `status` answers in well under a second.
+pub const QUICK_CALL: Duration = Duration::from_secs(5);
+/// `down` closes worker tabs and may save state, so it gets longer.
+pub const DOWN_CALL: Duration = Duration::from_secs(60);
+/// `up`, `spawn` and `assign` wait for agents to start; `spawn` alone has a
+/// 90 s timeout of its own in the lead.
+pub const START_CALL: Duration = Duration::from_secs(300);
+
 impl CliTeam {
-    fn run(&self, args: &[&str]) -> Result<String, TeamError> {
+    fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&self.bin);
         cmd.args(args).env("REX_TEAM_HOME", &self.home);
         if let Some(bin) = &self.openusage {
@@ -236,25 +249,104 @@ impl CliTeam {
         for key in STRIPPED_KEYS {
             cmd.env_remove(key);
         }
-        let out = cmd.output().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => TeamError::NotInstalled {
-                bin: self.bin.display().to_string(),
-            },
-            _ => TeamError::Failed {
-                code: "spawn_failed".into(),
-                message: e.to_string(),
-            },
-        })?;
-        if !out.status.success() {
-            return Err(parse_error(&String::from_utf8_lossy(&out.stderr), out.status.code()));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        cmd
     }
+
+    /// Run one lead command and return its stdout, killing it once it runs
+    /// past `deadline` (a `timeout` error), so a hung lead never holds up
+    /// its caller.
+    pub fn run_within(&self, args: &[&str], deadline: Duration) -> Result<String, TeamError> {
+        use std::os::unix::process::CommandExt;
+        let mut child = self
+            .command(args)
+            // Its own process group, so a timeout stops what it started too.
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => TeamError::NotInstalled {
+                    bin: self.bin.display().to_string(),
+                },
+                _ => TeamError::Failed {
+                    code: "spawn_failed".into(),
+                    message: e.to_string(),
+                },
+            })?;
+        let stdout = read_in_background(child.stdout.take());
+        let stderr = read_in_background(child.stderr.take());
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if started.elapsed() >= deadline => {
+                    kill_group(child.id());
+                    // Reap it; a lead that is gone already is just as good.
+                    if child.kill().is_ok() {
+                        let _reaped = child.wait();
+                    }
+                    return Err(TeamError::Failed {
+                        code: "timeout".into(),
+                        message: format!(
+                            "{} {} gave no answer in {} s and was stopped; check the lead, then try again",
+                            self.bin.display(),
+                            args.first().unwrap_or(&""),
+                            deadline.as_secs()
+                        ),
+                    });
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => {
+                    return Err(TeamError::Failed {
+                        code: "wait_failed".into(),
+                        message: e.to_string(),
+                    });
+                }
+            }
+        };
+        // A process the lead left behind may hold the pipes open; take what
+        // arrived rather than wait for it.
+        let collect = |rx: mpsc::Receiver<String>| rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+        let (out, err) = (collect(stdout), collect(stderr));
+        if !status.success() {
+            return Err(parse_error(&err, status.code()));
+        }
+        Ok(out)
+    }
+}
+
+/// SIGKILL every process in the group `pgid` leads (`--` so procps kill
+/// reads the negative id as a group). A failure leaves the
+/// lead itself to `Child::kill`, so it is reported, not fatal.
+fn kill_group(pgid: u32) {
+    match Command::new("kill").args(["-KILL", "--", &format!("-{pgid}")]).status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => eprintln!("trellis: kill -KILL -{pgid} exited {s}; the lead's children may still run"),
+        Err(e) => eprintln!("trellis: could not run kill for the lead's process group {pgid}: {e}"),
+    }
+}
+
+/// Read a child's pipe to the end on a thread of its own.
+fn read_in_background(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = pipe {
+            let mut bytes = vec![];
+            // A read error leaves what arrived so far; the caller judges it.
+            let _partial = pipe.read_to_end(&mut bytes);
+            text = String::from_utf8_lossy(&bytes).into_owned();
+        }
+        // The caller may have stopped waiting.
+        let _ = tx.send(text);
+    });
+    rx
 }
 
 impl TeamLead for CliTeam {
     fn up(&self, task: &str, repo: &Path) -> Result<UpOut, TeamError> {
-        parse_json(&self.run(&["up", "--task", task, "--repo", &repo.to_string_lossy()])?)
+        parse_json(&self.run_within(&["up", "--task", task, "--repo", &repo.to_string_lossy()], START_CALL)?)
     }
 
     fn spawn(&self, task: &str, role: &str, agent: &str) -> Result<SpawnOut, TeamError> {
@@ -262,24 +354,27 @@ impl TeamLead for CliTeam {
         if self.safe {
             args.push("--safe");
         }
-        parse_json(&self.run(&args)?)
+        parse_json(&self.run_within(&args, START_CALL)?)
     }
 
     fn assign(&self, task: &str, role: &str, brief: &Path) -> Result<(), TeamError> {
-        self.run(&[
-            "assign",
-            "--task",
-            task,
-            "--role",
-            role,
-            "--brief",
-            &brief.to_string_lossy(),
-        ])
+        self.run_within(
+            &[
+                "assign",
+                "--task",
+                task,
+                "--role",
+                role,
+                "--brief",
+                &brief.to_string_lossy(),
+            ],
+            START_CALL,
+        )
         .map(|_| ())
     }
 
     fn status(&self, task: &str) -> Result<StatusOut, TeamError> {
-        parse_json(&self.run(&["status", "--task", task])?)
+        parse_json(&self.run_within(&["status", "--task", task], QUICK_CALL)?)
     }
 
     fn down(&self, task: &str) -> Result<DownOut, TeamError> {
@@ -289,7 +384,7 @@ impl TeamLead for CliTeam {
                 message: format!("{task} is not a trellis task"),
             });
         }
-        parse_json(&self.run(&["down", "--task", task])?)
+        parse_json(&self.run_within(&["down", "--task", task], DOWN_CALL)?)
     }
 
     fn retro(&self, task: &str, note: &Path) -> Result<(), TeamError> {
@@ -299,8 +394,11 @@ impl TeamLead for CliTeam {
                 message: format!("{task} is not a trellis task"),
             });
         }
-        self.run(&["retro", "--task", task, "--note", &note.to_string_lossy()])
-            .map(|_| ())
+        self.run_within(
+            &["retro", "--task", task, "--note", &note.to_string_lossy()],
+            QUICK_CALL,
+        )
+        .map(|_| ())
     }
 
     fn tasks(&self) -> Vec<String> {
@@ -317,7 +415,7 @@ impl TeamLead for CliTeam {
     }
 
     fn board(&self) -> Result<String, TeamError> {
-        self.run(&["board"])
+        self.run_within(&["board"], QUICK_CALL)
     }
 }
 
@@ -542,6 +640,69 @@ mod tests {
         let tasks = lead.tasks();
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(tasks, ["tr-demo-a", "tr-demo-b"]);
+    }
+
+    /// A lead script in its own temp home: `body` runs for every call.
+    fn script_lead(tag: &str, body: &str) -> CliTeam {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("trellis-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let bin = home.join("lead.sh");
+        std::fs::write(&bin, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        CliTeam {
+            bin,
+            home,
+            openusage: None,
+            safe: false,
+        }
+    }
+
+    #[test]
+    fn a_lead_that_hangs_is_stopped_at_its_deadline() {
+        // The deadline under test, and a bound well past it plus process start-up.
+        const DEADLINE: Duration = Duration::from_millis(300);
+        const BOUND: Duration = Duration::from_millis(300 * 4 + 2000);
+        let lead = script_lead(
+            "hang",
+            "sleep 30 & echo $! > \"$REX_TEAM_HOME/child\"; echo $$ > \"$REX_TEAM_HOME/pid\"; wait",
+        );
+        let started = Instant::now();
+        let err = lead
+            .run_within(&["status", "--task", "tr-demo-a"], DEADLINE)
+            .unwrap_err();
+        let took = started.elapsed();
+        // Running means listed and not a zombie: a killed orphan stays a
+        // zombie until init reaps it, which on Linux can lag the kill.
+        let alive = |file: &str| {
+            let pid = std::fs::read_to_string(lead.home.join(file)).unwrap();
+            let ps = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+            !stat.is_empty() && !stat.starts_with('Z')
+        };
+        let (lead_alive, child_alive) = (alive("pid"), alive("child"));
+        std::fs::remove_dir_all(&lead.home).unwrap();
+        assert_eq!(err.code(), "timeout");
+        assert!(err.to_string().contains("status gave no answer in 0 s"), "{err}");
+        assert!(took < BOUND, "stopped after {took:?}");
+        assert!(!lead_alive, "the hung lead was killed");
+        assert!(!child_alive, "and what it started");
+    }
+
+    #[test]
+    fn a_lead_that_answers_in_time_is_read_and_its_error_envelope_kept() {
+        let lead = script_lead(
+            "answer",
+            r#"case "$1" in status) echo '{"task":"tr-demo-a","session":"session:s","workers":{}}' ;; *) echo '{"error":{"code":"no_task","message":"nothing"}}' >&2; exit 1 ;; esac"#,
+        );
+        let status = lead.status("tr-demo-a");
+        let down = lead.down("tr-demo-a");
+        std::fs::remove_dir_all(&lead.home).unwrap();
+        assert_eq!(status.unwrap().session, "session:s");
+        assert_eq!(down.unwrap_err().code(), "no_task");
     }
 
     #[test]
