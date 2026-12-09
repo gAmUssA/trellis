@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{self, Event};
 use trellis::app::{App, Command, Load, Tone};
+use trellis::cli::{Cli, RunArgs};
 use trellis::dispatch::{AgentProgram, Dispatcher, Outcome, TeamCfg};
 use trellis::rex::{CliRex, EventStream};
 use trellis::source::{BeanSource, CliSource, Project};
@@ -15,23 +16,27 @@ use trellis::ui;
 
 const USAGE: &str = "trellis — a board for a beans project
 
-Usage: trellis [--team] [--select BEAN_ID] [PROJECT_DIR]
+Usage: trellis [--demo] [--select BEAN_ID] [PROJECT_DIR]
 
 PROJECT_DIR defaults to the current directory; trellis looks for .beans.yml
 there and in its parents, as beans does.
 
+Enter on a bean starts an agent team through the Rex team lead, in any
+project inside a git repository; Enter again jumps to it. Settings:
+  TRELLIS_TEAM_BIN    team lead CLI (default: coding-policy's rex-team.sh, from
+                      ~/projects/coding-policy or its tessl install)
+  TRELLIS_TEAM_HOME   its state home (default ~/.local/state/trellis/rex-team)
+  TRELLIS_TEAM_SAFE   0 starts workers allow-all, with no approval prompts
+                      (default: they keep their prompts, shown as NEEDS YOU)
+  TRELLIS_TEAM_AGENT  the developer's agent (default claude)
+
+--demo            Enter opens a stand-in agent that calls no model, to try
+                  trellis without agents.
 --select BEAN_ID  start with that bean selected.
---team  Enter starts an agent team through the Rex team lead instead of the
-        fake agent, in any project inside a git repository. Settings:
-          TRELLIS_TEAM_BIN    team lead CLI (default: coding-policy's rex-team.sh, from
-                              ~/projects/coding-policy or its tessl install)
-          TRELLIS_TEAM_HOME   its state home (default ~/.local/state/trellis/rex-team)
-          TRELLIS_TEAM_SAFE   0 starts workers allow-all, with no approval prompts
-                              (default: they keep their prompts, shown as NEEDS YOU)
-          TRELLIS_TEAM_AGENT  the developer's agent (default claude)
+--team            accepted for older bindings; teams are the default.
 
 Keys: arrows or j/k move, Enter start/jump, n next waiting, X X close agent,
-Tab next section, z show done, r reload, ? keys, q quit.";
+Tab next section, 1-6 or a tile click filter, z show done, r reload, ? keys, q quit.";
 
 /// How often trellis checks the bean files for changes.
 const POLL: Duration = Duration::from_secs(1);
@@ -100,34 +105,21 @@ fn team_cfg() -> TeamCfg {
 }
 
 fn main() -> ExitCode {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("trellis {}", env!("CARGO_PKG_VERSION"));
-        return ExitCode::SUCCESS;
-    }
-    let team = args.iter().any(|a| a == "--team");
-    args.retain(|a| a != "--team");
-    let select = match args.iter().position(|a| a == "--select") {
-        Some(i) if i + 1 < args.len() => {
-            let id = args.remove(i + 1);
-            args.remove(i);
-            Some(id)
+    let RunArgs { demo, select, dir } = match trellis::cli::parse(std::env::args().skip(1)) {
+        Ok(Cli::Help) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
         }
-        Some(_) => {
-            eprintln!("--select needs a bean id, such as --select demo-f3c0.");
+        Ok(Cli::Version) => {
+            println!("trellis {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Ok(Cli::Run(run)) => run,
+        Err(message) => {
+            eprintln!("{message}");
             return ExitCode::from(2);
         }
-        None => None,
     };
-    if args.len() > 1 || args.iter().any(|a| a.starts_with('-')) {
-        eprintln!("trellis takes [--team] and at most one PROJECT_DIR. Run trellis --help for usage.");
-        return ExitCode::from(2);
-    }
-    let dir = args.first().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     if !dir.is_dir() {
         eprintln!(
             "{} is not a directory. Pass a beans project directory, such as trellis ~/src/my-project.",
@@ -145,7 +137,7 @@ fn main() -> ExitCode {
         restore_hook(info);
     }));
     set_mouse(true);
-    let result = run(&mut terminal, &dir, team.then(team_cfg), select);
+    let result = run(&mut terminal, &dir, (!demo).then(team_cfg), select);
     set_mouse(false);
     ratatui::restore();
     match result {

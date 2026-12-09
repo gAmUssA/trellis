@@ -79,13 +79,16 @@ pane, hold your terminal's selection modifier (Shift in most terminals).
 
 ## Agents
 
-Run trellis inside a Rex pane to start agents. By default Enter opens a tab
-labelled `trellis:<bean id>` running `fake-agent.sh` (from `scripts/`, or
-`share/trellis/` when installed), a stand-in that
-calls no model and writes nothing (ADR 0003). Enter again jumps to it. Every
-program trellis launches runs without the six API-key variables, so agents
-use subscriptions. Done, draft and blocked beans, milestones and epics are
-refused with a reason in the footer.
+Run trellis inside a Rex pane to start agents. Enter on a bean starts an
+agent team through the Rex team lead (see Teams below); Enter again jumps to
+it. Every program trellis launches runs without the six API-key variables,
+so agents use subscriptions. Done, draft and blocked beans, milestones and
+epics are refused with a reason in the footer.
+
+`trellis --demo` swaps in a stand-in instead: Enter opens a tab labelled
+`trellis:<bean id>` running `fake-agent.sh` (from `scripts/`, or
+`share/trellis/` when installed), which calls no model and writes nothing
+(ADR 0003, ADR 0013). Use it to try trellis without a team lead.
 
 The agent slot follows the agent's own status (Rex program status, OSC 7501):
 `◐` working, `⚑` waiting on you, `✗` failed, `✓` done, `·` idle, `◌` no status
@@ -95,8 +98,8 @@ sits beside the board.
 
 ### Teams
 
-`trellis --team` makes Enter start an agent team through the Rex team lead
-(ADR 0007): `up`, then `spawn --role dev`, then `assign` with a brief made
+Enter starts an agent team through the Rex team lead (ADR 0007, ADR 0013):
+`up`, then `spawn --role dev`, then `assign` with a brief made
 from the bean. The team opens in its own Rex session. The card follows the
 worker; Enter again focuses it and switches the app to that session; `X X`
 runs `down`.
@@ -142,8 +145,9 @@ EVENTS. Without `--team` it always reads `openusage` (ADR 0008, ADR 0010).
 
 ## Open trellis from Rex
 
-`rex/trellis.lua` adds two palette actions, `trellis_board` and
-`trellis_team`. Each opens trellis in a split beside the focused terminal,
+`rex/trellis.lua` adds two palette actions: `trellis_board` (Enter starts a
+team) and `trellis_demo` (Enter opens the stand-in agent); `trellis_team`
+stays as an alias of `trellis_board`. Each opens trellis in a split beside the focused terminal,
 for its directory. trellis never edits your Rex config: add these lines to
 `~/.config/rex/init.lua` yourself, then run `rex config reload`.
 

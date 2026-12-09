@@ -1,0 +1,99 @@
+//! Command-line arguments. Enter starts an agent team by default; `--demo`
+//! swaps in the stand-in fake agent (ADR 0013).
+
+use std::path::PathBuf;
+
+/// What the command line asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cli {
+    Help,
+    Version,
+    Run(RunArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunArgs {
+    /// Enter runs the stand-in fake agent instead of a team.
+    pub demo: bool,
+    pub select: Option<String>,
+    pub dir: PathBuf,
+}
+
+/// Parse the arguments after the program name. An error is the message to
+/// print before exiting with usage status 2.
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
+    let mut demo = false;
+    let mut team = false;
+    let mut select = None;
+    let mut dir = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(Cli::Help),
+            "-V" | "--version" => return Ok(Cli::Version),
+            "--demo" => demo = true,
+            // Teams are the default; the flag stays for scripts and old bindings.
+            "--team" => team = true,
+            "--select" => match args.next() {
+                Some(id) if !id.starts_with('-') => select = Some(id),
+                _ => return Err("--select needs a bean id, such as --select demo-f3c0.".into()),
+            },
+            flag if flag.starts_with('-') => {
+                return Err(format!("trellis has no option {flag}. Run trellis --help for usage."));
+            }
+            path if dir.is_none() => dir = Some(PathBuf::from(path)),
+            _ => return Err("trellis takes at most one PROJECT_DIR. Run trellis --help for usage.".into()),
+        }
+    }
+    if demo && team {
+        return Err("--demo and --team ask for different agents; pass one.".into());
+    }
+    Ok(Cli::Run(RunArgs {
+        demo,
+        select,
+        dir: dir.unwrap_or_else(|| PathBuf::from(".")),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Result<Cli, String> {
+        parse(args.iter().map(|s| s.to_string()))
+    }
+
+    fn args(demo: bool, select: Option<&str>, dir: &str) -> Cli {
+        Cli::Run(RunArgs {
+            demo,
+            select: select.map(String::from),
+            dir: PathBuf::from(dir),
+        })
+    }
+
+    #[test]
+    fn teams_are_the_default_and_demo_swaps_in_the_stand_in() {
+        assert_eq!(run(&[]), Ok(args(false, None, ".")));
+        assert_eq!(
+            run(&["--team", "proj"]),
+            Ok(args(false, None, "proj")),
+            "--team is still accepted"
+        );
+        assert_eq!(run(&["--demo"]), Ok(args(true, None, ".")));
+        assert_eq!(
+            run(&["proj", "--select", "demo-f3c0", "--demo"]),
+            Ok(args(true, Some("demo-f3c0"), "proj"))
+        );
+        assert_eq!(run(&["-V"]), Ok(Cli::Version));
+        assert_eq!(run(&["x", "--help"]), Ok(Cli::Help));
+    }
+
+    #[test]
+    fn bad_arguments_say_what_to_do() {
+        assert!(run(&["--demo", "--team"]).unwrap_err().contains("pass one"));
+        assert!(run(&["--select"]).unwrap_err().contains("needs a bean id"));
+        assert!(run(&["--select", "--demo"]).unwrap_err().contains("needs a bean id"));
+        assert!(run(&["--teams"]).unwrap_err().contains("no option --teams"));
+        assert!(run(&["a", "b"]).unwrap_err().contains("at most one PROJECT_DIR"));
+    }
+}

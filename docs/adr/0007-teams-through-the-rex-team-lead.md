@@ -1,6 +1,6 @@
 # 0007 — Teams through the Rex team lead
 
-- Status: accepted; its project guard is narrowed by 0012
+- Status: accepted; its project guard is narrowed by 0012, its default mode changed by 0013
 - Date: 2026-12-08
 
 ## Context

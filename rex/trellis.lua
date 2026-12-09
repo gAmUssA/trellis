@@ -9,9 +9,10 @@
 --     key = "ctrl+space>b",          -- optional
 --   }
 --
--- then run `rex config reload`. Actions: trellis_board (the fake agent) and
--- trellis_team (agent teams, in any git project). Both open trellis in a
--- split for the focused terminal's directory.
+-- then run `rex config reload`. Actions: trellis_board (Enter starts an agent
+-- team, in any git project) and trellis_demo (Enter opens a stand-in agent
+-- that calls no model); trellis_team is kept as an alias of trellis_board.
+-- Each opens trellis in a split for the focused terminal's directory.
 
 local M = {}
 
@@ -56,11 +57,11 @@ local function focused_dir(ctx)
   return M.pick_dir(call("pwd", ctx.block_id), call("process", ctx.block_id))
 end
 
-local function open_board(ctx, bin, team)
+local function open_board(ctx, bin, demo)
   local dir = focused_dir(ctx) or os.getenv("HOME")
   local command = { bin }
-  if team then
-    table.insert(command, "--team")
+  if demo then
+    table.insert(command, "--demo")
   end
   table.insert(command, dir)
   local _, err = rex.session.new_split{
@@ -82,18 +83,27 @@ function M.setup(opts)
   rex.action{
     name = "trellis_board",
     title = "trellis: Open Bean Board",
-    description = "Open trellis for the focused terminal's beans project.",
+    description = "Open trellis for the focused terminal's beans project; Enter starts an agent team.",
     category = "trellis",
-    keywords = "beans board agents trellis",
+    keywords = "beans board agents team trellis",
     run = function(ctx) open_board(ctx, bin, false) end,
   }
   rex.action{
+    name = "trellis_demo",
+    title = "trellis: Open Bean Board (demo agent)",
+    description = "Open trellis where Enter opens a stand-in agent that calls no model.",
+    category = "trellis",
+    keywords = "beans board demo fake trellis",
+    run = function(ctx) open_board(ctx, bin, true) end,
+  }
+  -- Kept so bindings made before teams were the default keep working.
+  rex.action{
     name = "trellis_team",
     title = "trellis: Open Bean Board (teams)",
-    description = "Open trellis where Enter starts an agent team in this git project.",
+    description = "Same as trellis: Open Bean Board.",
     category = "trellis",
     keywords = "beans board agents team trellis",
-    run = function(ctx) open_board(ctx, bin, true) end,
+    run = function(ctx) open_board(ctx, bin, false) end,
   }
   if opts.key ~= nil then
     rex.bind(opts.key, "trellis_board")
