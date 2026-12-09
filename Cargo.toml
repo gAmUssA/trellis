@@ -1,6 +1,6 @@
 [package]
 name = "trellis"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A terminal board for beans projects that starts and follows coding agents in Rex"
