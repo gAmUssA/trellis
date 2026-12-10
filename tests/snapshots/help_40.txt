@@ -9,24 +9,24 @@
  ▌  m1a0 · milestone · ! · 6d
   ✦ Sections grouped by what to do ne…
     f3c0 · feature · 9h
-
 ┌ KEYS ────────────────────────────────┐
 │ ↑ ↓  k j  move                       │
 │ g G       first / last               │
 │ ^u ^d     half page                  │
 │ Tab ⇧Tab  next / prev section        │
 │ Enter     start agent or jump to it  │
+│ Space o   read / close the bean      │
+│ ^d ^u     scroll the open bean       │
 │ n         next agent that needs you  │
 │ z         show / hide done           │
-│ 1-6       only that section; again:  │
+│ 1-6       one section; again all     │
 │ 0  Esc    all sections               │
-│ click     a count tile: only its sec │
+│ click     a tile: only its section   │
+│ click     a card: read it            │
 │ X X       close the bean's agent     │
 │ r         reload now                 │
 │ q         quit                       │
 └ any key closes ──────────────────────┘
-  • A very long title that keeps goin…
-    t7g0 · task · 2w
   • Several projects in one pane
     t8h0 · task · 9w
 
@@ -37,4 +37,4 @@
  ■ DRAFT ──────────────────────────── 1
   ✦ Usage strip from openusage
     d1l0 · feature · 22h
- ↑↓ select  ⏎ start  z done  ? keys
+ ↑↓ select  ⏎ start  ␣ read  ? keys

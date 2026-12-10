@@ -12,7 +12,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{Agent, App, Load, Mark, Tone};
 use crate::board::{Card, SectionKind};
-use crate::model::Priority;
+use crate::model::{Bean, Priority, Status};
 use crate::status::{AgentState, ProgramStatus};
 use crate::theme::Theme;
 use crate::time::format_age;
@@ -263,6 +263,9 @@ pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
         frame.render_widget(Paragraph::new(footer_line(app, wide, w, now)), foot);
     }
     app.page = body.height as usize;
+    app.cards.clear();
+    app.detail.area = None;
+    let detail_open = app.detail.open && app.selection.selected.is_some();
 
     match &app.load {
         Load::Loading => centered_note(
@@ -282,6 +285,21 @@ pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
                 Line::from(Span::styled("Create one: beans create \"Title\" -t task", t.dimmed())),
             ],
         ),
+        Load::Ready if detail_open && area.width >= SIDE_AT => {
+            let side_w = (area.width * 9 / 20).clamp(44, 90);
+            let board = Rect {
+                width: body.width.saturating_sub(side_w + 1),
+                ..body
+            };
+            let side = Rect {
+                x: board.x + board.width + 1,
+                width: side_w,
+                ..body
+            };
+            board_panel(frame, board, app, now);
+            detail_panel(frame, side, app, now);
+        }
+        Load::Ready if detail_open => detail_panel(frame, body, app, now),
         Load::Ready if area.width >= SIDE_AT => {
             let side_w = (area.width / 3).clamp(34, 42);
             let board = Rect {
@@ -533,11 +551,18 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
         return Line::from(Span::styled(truncate(&text, w), Style::new().fg(t.accent)));
     }
     let keys: &[(&str, &str)] = match (&app.load, wide) {
+        (Load::Ready, _) if app.detail.open => &[
+            ("↑↓", "next bean"),
+            ("^d ^u", "scroll"),
+            ("esc", "close"),
+            ("⏎", "start/jump"),
+            ("?", "keys"),
+        ],
         (Load::Ready, true) => &[
             ("↑↓", "select"),
             ("⏎", "start/jump"),
+            ("␣", "read"),
             ("n", "next waiting"),
-            ("⇥", "section"),
             (
                 "z",
                 if app.selection.show_done {
@@ -553,7 +578,7 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
         (Load::Ready, false) if app.board.counts.needs_you > 0 => {
             &[("↑↓", "select"), ("⏎", "start"), ("n", "waiting"), ("?", "keys")]
         }
-        (Load::Ready, false) => &[("↑↓", "select"), ("⏎", "start"), ("z", "done"), ("?", "keys")],
+        (Load::Ready, false) => &[("↑↓", "select"), ("⏎", "start"), ("␣", "read"), ("?", "keys")],
         (Load::Loading, _) => &[("q", "quit")],
         _ => &[("r", "retry"), ("q", "quit")],
     };
@@ -659,11 +684,14 @@ fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
         ("^u ^d", "half page"),
         ("Tab ⇧Tab", "next / prev section"),
         ("Enter", "start agent or jump to it"),
+        ("Space o", "read / close the bean"),
+        ("^d ^u", "scroll the open bean"),
         ("n", "next agent that needs you"),
         ("z", "show / hide done"),
-        ("1-6", "only that section; again: all"),
+        ("1-6", "one section; again all"),
         ("0  Esc", "all sections"),
-        ("click", "a count tile: only its section"),
+        ("click", "a tile: only its section"),
+        ("click", "a card: read it"),
         ("X X", "close the bean's agent"),
         ("r", "reload now"),
         ("q", "quit"),
@@ -829,6 +857,10 @@ fn narrow_card(
         ));
     } else {
         meta.push(Span::styled(card.kind.label().to_string(), t.dimmed()));
+        if let Some((d, n)) = card.checklist {
+            meta.push(sep());
+            meta.push(Span::styled(check_text(d, n), checklist_style(t, d, n)));
+        }
         if let Some(m) = priority_mark(&card.priority) {
             meta.push(sep());
             meta.push(Span::styled(m, priority_style(t, &card.priority)));
@@ -916,6 +948,17 @@ struct Cols {
     id: usize,
     title: usize,
     blocker: bool,
+    /// Width of the checklist column; 0 when no card has a checklist.
+    check: usize,
+    /// The parent column fits; a board squeezed beside the detail drops it.
+    parent: bool,
+}
+
+/// Narrowest title column worth keeping the parent column for.
+const TITLE_MIN_WITH_PARENT: usize = 16;
+
+fn check_text(done: usize, total: usize) -> String {
+    format!("☑ {done}/{total}")
 }
 
 const PRIO_W: usize = 10;
@@ -929,27 +972,39 @@ fn cols(app: &App, w: usize) -> Cols {
     // The blocker column only takes room when some card has something to show in it.
     let blocker = cards().any(|c| c.blocker.is_some() || c.odd_status.is_some());
     let blocker_w = if blocker { BLOCK_W + 2 } else { 0 };
-    let fixed = 3 + id + 2 + 2 + PRIO_W + blocker_w + PARENT_W + 2 + AGE_W + 1 + 2;
+    let check = cards()
+        .filter_map(|c| c.checklist)
+        .map(|(d, n)| check_text(d, n).width())
+        .max()
+        .unwrap_or(0);
+    let check_w = if check > 0 { check + 2 } else { 0 };
+    let fixed = 3 + id + 2 + 2 + PRIO_W + blocker_w + check_w + AGE_W + 1 + 2;
+    let parent = w.saturating_sub(fixed + PARENT_W + 2) >= TITLE_MIN_WITH_PARENT;
+    let fixed = fixed + if parent { PARENT_W + 2 } else { 0 };
     Cols {
         id,
         title: w.saturating_sub(fixed).max(10),
         blocker,
+        check,
+        parent,
     }
 }
 
 fn wide_header(t: &Theme, c: &Cols, w: usize) -> Line<'static> {
-    let mut s = format!(
-        "   {}  {}  {}",
-        fit("BEAN", c.id),
-        fit("TITLE", c.title),
-        fit("PRIORITY", PRIO_W)
-    );
+    let mut s = format!("   {}  {}  ", fit("BEAN", c.id), fit("TITLE", c.title));
+    if c.check > 0 {
+        s.push_str(&fit("CHECK", c.check));
+        s.push_str("  ");
+    }
+    s.push_str(&fit("PRIORITY", PRIO_W));
     if c.blocker {
         s.push_str(&fit("BLOCKED", BLOCK_W));
         s.push_str("  ");
     }
-    s.push_str(&fit("PARENT", PARENT_W));
-    s.push_str("  ");
+    if c.parent {
+        s.push_str(&fit("PARENT", PARENT_W));
+        s.push_str("  ");
+    }
     s.push_str(&fit_right("AGE", AGE_W));
     Line::from(Span::styled(fit(&s, w), t.dimmed()))
 }
@@ -994,17 +1049,25 @@ fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: 
         Span::raw("  "),
     ];
     let title_style = if dim { t.dimmed() } else { t.plain() };
+    let title_w = c.title;
     match agent.and_then(Agent::status).filter(|s| s.state.needs_you()) {
         Some(status) => {
             // Title and the agent's question share the title column.
             let ask = format!("  {}", waiting_text(status));
-            let ask_w = ask.width().min(c.title / 2);
-            spans.push(Span::styled(fit(&card.title, c.title - ask_w), title_style));
+            let ask_w = ask.width().min(title_w / 2);
+            spans.push(Span::styled(fit(&card.title, title_w - ask_w), title_style));
             spans.push(Span::styled(fit(&ask, ask_w), waiting_style(t, status)));
         }
-        None => spans.push(Span::styled(fit(&card.title, c.title), title_style)),
+        None => spans.push(Span::styled(fit(&card.title, title_w), title_style)),
     }
     spans.push(Span::raw("  "));
+    if c.check > 0 {
+        let (text, style) = card.checklist.map_or((String::new(), t.dimmed()), |(d, n)| {
+            (check_text(d, n), checklist_style(t, d, n))
+        });
+        spans.push(Span::styled(fit(&text, c.check), style));
+        spans.push(Span::raw("  "));
+    }
     spans.push(Span::styled(
         fit(card.priority.label(), PRIO_W),
         priority_style(t, &card.priority),
@@ -1021,9 +1084,11 @@ fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: 
         ));
         spans.push(Span::raw("  "));
     }
-    let parent = card.parent.as_ref().map(|p| format!("↑ {p}")).unwrap_or_default();
-    spans.push(Span::styled(fit(&parent, PARENT_W), t.dimmed()));
-    spans.push(Span::raw("  "));
+    if c.parent {
+        let parent = card.parent.as_ref().map(|p| format!("↑ {p}")).unwrap_or_default();
+        spans.push(Span::styled(fit(&parent, PARENT_W), t.dimmed()));
+        spans.push(Span::raw("  "));
+    }
     spans.push(Span::styled(fit_right(&card.age, AGE_W), t.dimmed()));
     spans.push(Span::raw(" "));
     spans.push(agent_slot(t, agent, x.now));
@@ -1203,6 +1268,187 @@ fn side_panel(frame: &mut Frame, area: Rect, app: &App, now: i64) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+fn checklist_style(t: &Theme, done: usize, total: usize) -> Style {
+    Style::new().fg(if done == total { t.ok } else { t.dim })
+}
+
+fn status_label(s: &Status) -> &str {
+    match s {
+        Status::Draft => "draft",
+        Status::Todo => "todo",
+        Status::InProgress => "in progress",
+        Status::Completed => "completed",
+        Status::Scrapped => "scrapped",
+        Status::Other(s) => s,
+    }
+}
+
+fn status_style(t: &Theme, s: &Status) -> Style {
+    let color = match s {
+        Status::InProgress => t.section(SectionKind::InProgress),
+        Status::Completed => t.ok,
+        Status::Draft => t.section(SectionKind::Draft),
+        Status::Other(_) => t.warn,
+        Status::Todo | Status::Scrapped => t.dim,
+    };
+    Style::new().fg(color)
+}
+
+/// A related bean on one line: glyph, short id, title.
+fn related(t: &Theme, lead: &str, b: Option<&Bean>, id: &str, prefix: Option<&str>, w: usize) -> Line<'static> {
+    let short = crate::board::short_id(id, prefix);
+    let (glyph, style, title) = match b {
+        Some(b) => {
+            let (g, s) = match b.status {
+                Status::Completed => ("✓", Style::new().fg(t.ok)),
+                Status::Scrapped => ("✗", t.dimmed()),
+                Status::InProgress => ("◐", Style::new().fg(t.section(SectionKind::InProgress))),
+                _ => ("○", t.dimmed()),
+            };
+            (g, s, b.title.clone())
+        }
+        None => ("?", Style::new().fg(t.warn), "not found".to_string()),
+    };
+    let head = format!("{lead}{glyph} ");
+    let room = w.saturating_sub(head.width() + short.width() + 1);
+    let closed = b.is_some_and(|b| b.status.is_closed());
+    Line::from(vec![
+        Span::styled(lead.to_string(), t.dimmed()),
+        Span::styled(format!("{glyph} "), style),
+        Span::styled(short, t.dimmed()),
+        Span::raw(" "),
+        Span::styled(truncate(&title, room), if closed { t.dimmed() } else { t.plain() }),
+    ])
+}
+
+/// Children shown in the detail before `+N more`.
+const CHILDREN_SHOWN: usize = 12;
+
+/// Everything the detail panel shows for `bean`, `w` columns wide.
+pub fn detail_lines(app: &App, bean: &Bean, w: usize, now: i64) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let prefix = app.prefix.as_deref();
+    let find = |id: &str| app.beans.iter().find(|b| b.id == id);
+    let kind_style = Style::new().fg(t.kind(&bean.kind));
+    let mut lines = vec![Line::from(spread(
+        vec![
+            Span::styled(format!("{} ", bean.kind.glyph()), kind_style),
+            Span::styled(bean.kind.label().to_string(), kind_style.add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  {}", bean.id), t.dimmed()),
+        ],
+        vec![Span::styled(
+            status_label(&bean.status).to_string(),
+            status_style(t, &bean.status),
+        )],
+        w,
+    ))];
+    lines.push(Line::default());
+    lines.extend(crate::markdown::wrap_plain(&bean.title, t.strong(), w));
+    let mut meta = vec![
+        Span::styled(bean.priority.label().to_string(), priority_style(t, &bean.priority)),
+        Span::styled(
+            format!(" · updated {} ago", format_age(bean.updated_at, now)),
+            t.dimmed(),
+        ),
+    ];
+    if !bean.tags.is_empty() {
+        let tags: Vec<String> = bean.tags.iter().map(|g| format!("#{g}")).collect();
+        meta.push(Span::styled(format!(" · {}", tags.join(" ")), t.dimmed()));
+    }
+    lines.push(Line::from(meta));
+    let mut links = vec![];
+    if let Some(p) = &bean.parent_id {
+        links.push(related(t, "↑ in   ", find(p), p, prefix, w));
+    }
+    for b in &bean.blocked_by {
+        let line = related(t, "⛓ after ", find(b), b, prefix, w);
+        links.push(line);
+    }
+    let children: Vec<&Bean> = app
+        .beans
+        .iter()
+        .filter(|c| c.parent_id.as_deref() == Some(bean.id.as_str()))
+        .collect();
+    if !links.is_empty() {
+        lines.push(Line::default());
+        lines.extend(links);
+    }
+    if !children.is_empty() {
+        let done = children.iter().filter(|c| c.status == Status::Completed).count();
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::styled("CHILDREN ", t.dimmed()),
+            Span::styled(
+                format!("{done}/{} done", children.len()),
+                checklist_style(t, done, children.len()),
+            ),
+        ]));
+        for c in children.iter().take(CHILDREN_SHOWN) {
+            lines.push(related(t, "  ", Some(c), &c.id, prefix, w));
+        }
+        if children.len() > CHILDREN_SHOWN {
+            let more = format!("  +{} more", children.len() - CHILDREN_SHOWN);
+            lines.push(Line::from(Span::styled(more, t.dimmed())));
+        }
+    }
+    let (done, total) = bean.checklist;
+    if let Some(filled_per) = (done * 12).checked_div(total) {
+        let cells = 12.min(w.saturating_sub(8)).max(1);
+        let filled = (filled_per * cells / 12).min(cells);
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::styled("▰".repeat(filled), Style::new().fg(t.ok)),
+            Span::styled("▱".repeat(cells - filled), t.faintly()),
+            Span::styled(format!(" {done}/{total}"), checklist_style(t, done, total)),
+        ]));
+    }
+    lines.push(Line::from(Span::styled("─".repeat(w), t.faintly())));
+    let body = crate::markdown::render(&bean.body, w, t);
+    if body.is_empty() {
+        lines.push(Line::from(Span::styled("No description.", t.dimmed())));
+    } else {
+        lines.extend(body);
+    }
+    lines
+}
+
+/// The selected bean, read in full, scrolled with ^d ^u.
+fn detail_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
+    let t = app.theme;
+    let Some(id) = app.selection.selected.clone() else {
+        return;
+    };
+    let Some(bean) = app.beans.iter().find(|b| b.id == id) else {
+        return;
+    };
+    let block = panel("BEAN", &t).border_style(Style::new().fg(t.accent));
+    let inner = block.inner(area);
+    let lines = detail_lines(app, bean, inner.width as usize, now);
+    let h = inner.height as usize;
+    if app.detail.bean.as_deref() != Some(id.as_str()) {
+        app.detail.bean = Some(id);
+        app.detail.scroll = 0;
+    }
+    let max = lines.len().saturating_sub(h);
+    app.detail.scroll = app.detail.scroll.min(max);
+    app.detail.page = h;
+    app.detail.area = Some(area);
+    let pos = if max == 0 {
+        " esc closes ".to_string()
+    } else {
+        format!(
+            " {}/{} · ^d ^u · esc closes ",
+            (app.detail.scroll + h).min(lines.len()),
+            lines.len()
+        )
+    };
+    let block = block.title_bottom(Line::from(Span::styled(pos, t.dimmed())).right_aligned());
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    let shown: Vec<Line> = lines.into_iter().skip(app.detail.scroll).take(h).collect();
+    frame.render_widget(Paragraph::new(shown), inner);
+}
+
 fn draw_rows(frame: &mut Frame, area: Rect, app: &mut App, rows: Vec<Row>) {
     let h = area.height as usize;
     let selected = app.selection.selected.clone();
@@ -1223,7 +1469,18 @@ fn draw_rows(frame: &mut Frame, area: Rect, app: &mut App, rows: Vec<Row>) {
         offset += 1;
     }
     app.scroll = offset;
-    let lines: Vec<Line> = rows.into_iter().skip(offset).take(h).map(|r| r.line).collect();
+    let mut lines: Vec<Line> = Vec::with_capacity(h);
+    for (i, row) in rows.into_iter().skip(offset).take(h).enumerate() {
+        if let Some(bean) = row.card {
+            app.cards.push(crate::app::CardHit {
+                x: area.x,
+                y: area.y + i as u16,
+                width: area.width,
+                bean,
+            });
+        }
+        lines.push(row.line);
+    }
     frame.render_widget(Paragraph::new(lines), area);
 }
 

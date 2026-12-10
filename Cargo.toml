@@ -11,6 +11,7 @@ keywords = ["beans", "tui", "agents", "rex", "ratatui"]
 categories = ["command-line-utilities"]
 
 [dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false }
 ratatui = "0.30.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -134,6 +134,10 @@ pub struct Bean {
     /// Seconds since the Unix epoch, UTC.
     pub updated_at: i64,
     pub etag: String,
+    /// Markdown body as beans stores it.
+    pub body: String,
+    /// Checked and total task-list items in `body`.
+    pub checklist: (usize, usize),
 }
 
 #[cfg(test)]

@@ -13,4 +13,4 @@
  ▌• A very long title that keeps goin…
  ▌  t7g0 · task · 2w
   • Several projects in one pane
- ↑↓ select  ⏎ start  z done  ? keys
+ ↑↓ select  ⏎ start  ␣ read  ? keys

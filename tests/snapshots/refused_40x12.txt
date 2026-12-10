@@ -8,5 +8,5 @@
 
  ■ UP NEXT ────────────────────────── 9
   ✖ Board flickers on refresh
-    b4d0 · bug · !! · 7h
+    b4d0 · bug · ☑ 2/2 · !! · 7h
  c4o0 is done; nothing to start.

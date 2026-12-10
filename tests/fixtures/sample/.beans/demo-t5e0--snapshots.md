@@ -9,4 +9,18 @@ updated_at: 2026-12-06T12:00:00Z
 parent: demo-m1a0
 ---
 
-Fixture bean for trellis tests.
+Snapshot the board so a layout change shows up in review.
+
+## Checklist
+
+- [x] Fixed clock and fixture project
+- [x] 40 and 120 column frames
+- [ ] Detail panel frames
+  - [ ] narrow
+- [ ] Re-record with `TRELLIS_UPDATE_SNAPSHOTS=1`
+
+```sh
+cargo test --test render
+```
+
+See [the TestBackend docs](https://docs.rs/ratatui) for **details**.

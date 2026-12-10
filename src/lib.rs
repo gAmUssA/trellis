@@ -4,6 +4,7 @@ pub mod app;
 pub mod board;
 pub mod cli;
 pub mod dispatch;
+pub mod markdown;
 pub mod model;
 pub mod rex;
 pub mod source;

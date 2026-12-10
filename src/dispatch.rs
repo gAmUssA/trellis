@@ -553,6 +553,7 @@ mod tests {
             parent: None,
             age: "1d".into(),
             odd_status: None,
+            checklist: None,
         }
     }
 

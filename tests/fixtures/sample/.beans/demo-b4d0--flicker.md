@@ -9,4 +9,5 @@ updated_at: 2026-12-07T23:30:00Z
 parent: demo-m1a0
 ---
 
-Fixture bean for trellis tests.
+- [x] Reproduce at 120 columns
+- [x] Draw into one buffer

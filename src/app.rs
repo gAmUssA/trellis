@@ -131,6 +131,39 @@ pub struct App {
     pub usage: Option<crate::usage::Usage>,
     /// Where each count tile was last drawn, so a click can filter by it.
     pub tiles: Vec<TileHit>,
+    /// The panel showing the selected bean's body.
+    pub detail: Detail,
+    /// Where each card row was last drawn, so a click can open it.
+    pub cards: Vec<CardHit>,
+}
+
+/// The detail panel: open or not, and how far its text is scrolled. It always
+/// shows the selected bean, so moving the selection pages through beans.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Detail {
+    pub open: bool,
+    /// The bean `scroll` belongs to; another bean starts at the top.
+    pub bean: Option<String>,
+    pub scroll: usize,
+    /// Text lines the panel shows at once, set by the view.
+    pub page: usize,
+    /// Where the panel was last drawn, so the wheel scrolls it there.
+    pub area: Option<ratatui::layout::Rect>,
+}
+
+impl Detail {
+    fn scroll_by(&mut self, delta: isize) {
+        self.scroll = self.scroll.saturating_add_signed(delta);
+    }
+}
+
+/// One drawn row of a card, in terminal cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardHit {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub bean: String,
 }
 
 /// A count tile on screen, in terminal cells: a click inside it filters the
@@ -179,6 +212,8 @@ impl App {
             retro_needed: std::collections::HashSet::new(),
             tiles: vec![],
             usage: None,
+            detail: Detail::default(),
+            cards: vec![],
         }
     }
 
@@ -211,6 +246,8 @@ impl App {
             retro_needed: std::collections::HashSet::new(),
             tiles: vec![],
             usage: None,
+            detail: Detail::default(),
+            cards: vec![],
         }
     }
 
@@ -258,6 +295,9 @@ impl App {
             .collect();
         self.board = Board::build(&self.beans, self.prefix.as_deref(), now, &needs);
         self.selection.reconcile(&self.board);
+        if self.selection.selected.is_none() {
+            self.detail.open = false;
+        }
     }
 
     /// Apply a Rex session event. Returns true when the agent tabs should be
@@ -538,6 +578,33 @@ impl App {
         }
         let half = (self.page / 2).max(1);
         let armed = self.close_armed.take();
+        if self.detail.open {
+            let dhalf = (self.detail.page / 2).max(1) as isize;
+            let dpage = self.detail.page.max(1) as isize;
+            match key.code {
+                KeyCode::Esc | KeyCode::Char(' ' | 'o') => {
+                    self.detail.open = false;
+                    return None;
+                }
+                KeyCode::Char('d') if ctrl => {
+                    self.detail.scroll_by(dhalf);
+                    return None;
+                }
+                KeyCode::Char('u') if ctrl => {
+                    self.detail.scroll_by(-dhalf);
+                    return None;
+                }
+                KeyCode::PageDown => {
+                    self.detail.scroll_by(dpage);
+                    return None;
+                }
+                KeyCode::PageUp => {
+                    self.detail.scroll_by(-dpage);
+                    return None;
+                }
+                _ => {}
+            }
+        }
         let mv = match key.code {
             KeyCode::Char('X') => {
                 let bean = self.selection.selected.clone()?;
@@ -557,6 +624,10 @@ impl App {
             }
             KeyCode::Char('?') => {
                 self.show_help = true;
+                return None;
+            }
+            KeyCode::Char(' ' | 'o') => {
+                self.detail.open = self.load == Load::Ready && self.selection.selected.is_some();
                 return None;
             }
             KeyCode::Char('n') => return (self.load == Load::Ready).then_some(Command::NextNeedsYou),
@@ -598,15 +669,33 @@ impl App {
                     self.show_help = false;
                     return None;
                 }
-                let kind = self.tiles.iter().find(|t| t.contains(ev.column, ev.row))?.kind;
                 self.close_armed = None;
-                self.selection.toggle_filter(&self.board, kind);
+                if let Some(tile) = self.tiles.iter().find(|t| t.contains(ev.column, ev.row)) {
+                    let kind = tile.kind;
+                    self.selection.toggle_filter(&self.board, kind);
+                    return None;
+                }
+                // A click only selects and opens: starting a team stays on Enter.
+                let hit = self
+                    .cards
+                    .iter()
+                    .find(|c| c.y == ev.row && (c.x..c.x + c.width).contains(&ev.column))?;
+                self.selection.selected = Some(hit.bean.clone());
+                self.detail.open = true;
             }
+            MouseEventKind::ScrollDown if self.over_detail(&ev) => self.detail.scroll_by(3),
+            MouseEventKind::ScrollUp if self.over_detail(&ev) => self.detail.scroll_by(-3),
             MouseEventKind::ScrollDown => self.selection.apply(&self.board, Move::Down(1)),
             MouseEventKind::ScrollUp => self.selection.apply(&self.board, Move::Up(1)),
             _ => {}
         }
         None
+    }
+}
+
+impl App {
+    fn over_detail(&self, ev: &MouseEvent) -> bool {
+        self.detail.open && self.detail.area.is_some_and(|a| a.contains((ev.column, ev.row).into()))
     }
 }
 
@@ -645,6 +734,8 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             etag: String::new(),
+            body: String::new(),
+            checklist: (0, 0),
         }
     }
 

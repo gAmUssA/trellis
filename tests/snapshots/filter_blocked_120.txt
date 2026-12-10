@@ -10,9 +10,9 @@
   ■ in progress   ■ up next   ■ blocked   ■ draft   ■ done
 
   ┌ BOARD ──────────────────────────────────────────────────────────────────┐ ┌ AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                PRIORITY  BLOCKED   PARENT    AGE    │ │ none yet · ⏎ on a bean starts one    │
+  │    BEAN       TITLE                  CHECK  PRIORITY  BLOCKED    AGE    │ │ none yet · ⏎ on a bean starts one    │
   │  ■ BLOCKED  1                                                           │ └──────────────────────────────────────┘
-  │ ▌✦ demo-f9i0  Enter dispatches a…  normal    ⛓ t5e0    ↑ e2b0     2w    │ ┌ EVENTS ──────────────────────────────┐
+  │ ▌✦ demo-f9i0  Enter dispatches age…         normal    ⛓ t5e0      2w    │ ┌ EVENTS ──────────────────────────────┐
   │                                                                         │ │ quiet so far                         │
   │                                                                         │ │                                      │
   │                                                                         │ │                                      │

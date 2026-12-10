@@ -37,4 +37,4 @@
 
 
 
- ↑↓ select  ⏎ start  z done  ? keys
+ ↑↓ select  ⏎ start  ␣ read  ? keys

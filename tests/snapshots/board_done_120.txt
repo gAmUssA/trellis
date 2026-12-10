@@ -10,21 +10,21 @@
   ■ in progress   ■ up next   ■ blocked   ■ draft   ■ done
 
   ┌ BOARD ──────────────────────────────────────────────────────────────────┐ ┌ AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                PRIORITY  BLOCKED   PARENT    AGE    │ │ none yet · ⏎ on a bean starts one    │
-  │  • demo-w3n0  Odd priority is ke…  someday                        9d    │ └──────────────────────────────────────┘
-  │  • demo-u2m0  日本語のタイトルで…  normal                        11d    │ ┌ EVENTS ──────────────────────────────┐
-  │  • demo-t0j0  Jump to an agent t…  normal              ↑ e2b0     2w    │ │ quiet so far                         │
-  │  ◇ demo-e2b0  Agent dispatch fro…  normal                         2w    │ │                                      │
-  │  • demo-t7g0  A very long title …  low                            2w    │ │                                      │
-  │  • demo-t8h0  Several projects i…  deferred                       9w    │ │                                      │
+  │    BEAN       TITLE                  CHECK  PRIORITY  BLOCKED    AGE    │ │ none yet · ⏎ on a bean starts one    │
+  │  • demo-w3n0  Odd priority is kept          someday               9d    │ └──────────────────────────────────────┘
+  │  • demo-u2m0  日本語のタイトルで幅…         normal               11d    │ ┌ EVENTS ──────────────────────────────┐
+  │  • demo-t0j0  Jump to an agent tab…         normal                2w    │ │ quiet so far                         │
+  │  ◇ demo-e2b0  Agent dispatch from …         normal                2w    │ │                                      │
+  │  • demo-t7g0  A very long title th…         low                   2w    │ │                                      │
+  │  • demo-t8h0  Several projects in …         deferred              9w    │ │                                      │
   │  ■ BLOCKED  1                                                           │ │                                      │
-  │  ✦ demo-f9i0  Enter dispatches a…  normal    ⛓ t5e0    ↑ e2b0     2w    │ │                                      │
+  │  ✦ demo-f9i0  Enter dispatches age…         normal    ⛓ t5e0      2w    │ │                                      │
   │  ■ DRAFT  1                                                             │ │                                      │
-  │  ✦ demo-d1l0  Usage strip from o…  normal                        22h    │ │                                      │
+  │  ✦ demo-d1l0  Usage strip from ope…         normal               22h    │ │                                      │
   │  ■ DONE  3                                                          z ▾ │ │                                      │
-  │  ✦ demo-c5p0  Read beans through…  high                ↑ m1a0     7d    │ │                                      │
-  │  ✖ demo-c6q0  Colour codes leak …  normal                         4w    │ │                                      │
-  │ ▌• demo-c4o0  Pick the stack       normal              ↑ m1a0     6w    │ │                                      │
+  │  ✦ demo-c5p0  Read beans through t…         high                  7d    │ │                                      │
+  │  ✖ demo-c6q0  Colour codes leak in…         normal                4w    │ │                                      │
+  │ ▌• demo-c4o0  Pick the stack                normal                6w    │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
-  ↑↓ select    ⏎ start/jump    n next waiting    ⇥ section    z hide done    r refresh    ? keys    q quit    07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z hide done    r refresh    ? keys    q quit       07:00:00
