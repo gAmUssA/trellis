@@ -79,6 +79,37 @@ pub struct Counts {
 pub struct Board {
     pub sections: Vec<Section>,
     pub counts: Counts,
+    /// Bean id → its parent's id, for parents on the board (not scrapped).
+    pub parents: HashMap<String, String>,
+}
+
+/// One row of the tree view: a card, where it hangs, and how its children are doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    pub card: Card,
+    pub section: SectionKind,
+    /// 0 for a root (or the focused bean).
+    pub depth: usize,
+    /// For each ancestor level from the root's children down: a later sibling
+    /// follows at that level, so a rail (`│`) continues through this row.
+    pub rails: Vec<bool>,
+    /// The last of its siblings (`└` rather than `├`).
+    pub last: bool,
+    /// Completed and total children, scrapped ones left out; (0, 0) for a leaf.
+    pub children: (usize, usize),
+}
+
+/// Tree order among siblings: open before done, bigger containers first,
+/// then priority and id.
+fn kind_rank(k: &Kind) -> u8 {
+    match k {
+        Kind::Milestone => 0,
+        Kind::Epic => 1,
+        Kind::Feature => 2,
+        Kind::Bug => 3,
+        Kind::Task => 4,
+        Kind::Other(_) => 5,
+    }
 }
 
 /// Strip the project prefix from an id; without a known prefix, keep what
@@ -170,7 +201,171 @@ impl Board {
                 Section { kind, cards }
             })
             .collect();
-        Self { sections, counts }
+        let on_board: HashSet<&str> = beans
+            .iter()
+            .filter(|b| b.status != Status::Scrapped)
+            .map(|b| b.id.as_str())
+            .collect();
+        let parents = beans
+            .iter()
+            .filter(|b| on_board.contains(b.id.as_str()))
+            .filter_map(|b| {
+                let p = b.parent_id.as_deref().filter(|p| on_board.contains(p))?;
+                Some((b.id.clone(), p.to_string()))
+            })
+            .collect();
+        Self {
+            sections,
+            counts,
+            parents,
+        }
+    }
+
+    fn card_of(&self, id: &str) -> Option<(&Card, SectionKind)> {
+        self.sections
+            .iter()
+            .find_map(|s| s.cards.iter().find(|c| c.id == id).map(|c| (c, s.kind)))
+    }
+
+    /// Children of `id` (or the roots, for `None`) in tree order.
+    fn children_of(&self, id: Option<&str>) -> Vec<(&Card, SectionKind)> {
+        let mut out: Vec<(&Card, SectionKind)> = self
+            .sections
+            .iter()
+            .flat_map(|s| s.cards.iter().map(move |c| (c, s.kind)))
+            .filter(|(c, _)| self.parents.get(&c.id).map(String::as_str) == id)
+            .collect();
+        out.sort_by(|(a, ak), (b, bk)| {
+            (*ak == SectionKind::Done)
+                .cmp(&(*bk == SectionKind::Done))
+                .then(kind_rank(&a.kind).cmp(&kind_rank(&b.kind)))
+                .then(a.priority.rank().cmp(&b.priority.rank()))
+                .then(a.id.cmp(&b.id))
+        });
+        out
+    }
+
+    /// The bean or something under it is still open.
+    fn open_below(&self, id: &str, seen: &mut HashSet<String>) -> bool {
+        if !seen.insert(id.to_string()) {
+            return false;
+        }
+        self.card_of(id).is_some_and(|(_, k)| k != SectionKind::Done)
+            || self
+                .children_of(Some(id))
+                .iter()
+                .any(|(c, _)| self.open_below(&c.id, seen))
+    }
+
+    /// Beans by parent, depth first. Done beans show only with `show_done`
+    /// or when something under them is open. With `focus`, only that bean
+    /// and what hangs under it. A parent cycle shows each bean once.
+    pub fn tree(&self, show_done: bool, focus: Option<&str>) -> Vec<TreeRow> {
+        let shown = |card: &Card, kind: SectionKind| {
+            show_done || kind != SectionKind::Done || self.open_below(&card.id, &mut HashSet::new())
+        };
+        let mut rows = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        let tops: Vec<(&Card, SectionKind)> = match focus {
+            Some(f) => self.card_of(f).into_iter().collect(),
+            None => self.children_of(None),
+        };
+        let tops: Vec<_> = tops.into_iter().filter(|(c, k)| shown(c, *k)).collect();
+        let n = tops.len();
+        for (i, (card, kind)) in tops.into_iter().enumerate() {
+            self.walk(card, kind, 0, vec![], i + 1 == n, &shown, &mut seen, &mut rows);
+        }
+        if focus.is_none() {
+            // Beans in a parent cycle have no root to hang from.
+            let left: Vec<(&Card, SectionKind)> = self
+                .sections
+                .iter()
+                .flat_map(|s| s.cards.iter().map(move |c| (c, s.kind)))
+                .filter(|(c, k)| !seen.contains(&c.id) && shown(c, *k))
+                .collect();
+            for (card, kind) in left {
+                if !seen.contains(&card.id) {
+                    self.walk(card, kind, 0, vec![], true, &shown, &mut seen, &mut rows);
+                }
+            }
+        }
+        rows
+    }
+
+    #[allow(clippy::too_many_arguments)] // a recursive walk's state; a struct would only rename it
+    fn walk(
+        &self,
+        card: &Card,
+        section: SectionKind,
+        depth: usize,
+        rails: Vec<bool>,
+        last: bool,
+        shown: &dyn Fn(&Card, SectionKind) -> bool,
+        seen: &mut HashSet<String>,
+        rows: &mut Vec<TreeRow>,
+    ) {
+        if !seen.insert(card.id.clone()) {
+            return;
+        }
+        let kids = self.children_of(Some(&card.id));
+        let done = kids.iter().filter(|(_, k)| *k == SectionKind::Done).count();
+        rows.push(TreeRow {
+            card: card.clone(),
+            section,
+            depth,
+            rails: rails.clone(),
+            last,
+            children: (done, kids.len()),
+        });
+        let visible: Vec<_> = kids
+            .into_iter()
+            .filter(|(c, k)| !seen.contains(&c.id) && shown(c, *k))
+            .collect();
+        let n = visible.len();
+        let mut below = rails;
+        if depth > 0 {
+            below.push(!last);
+        }
+        for (i, (c, k)) in visible.into_iter().enumerate() {
+            self.walk(c, k, depth + 1, below.clone(), i + 1 == n, shown, seen, rows);
+        }
+    }
+
+    /// The bean and its ancestors' ids, nearest first.
+    pub fn lineage(&self, id: &str) -> Vec<String> {
+        let mut out = vec![id.to_string()];
+        while let Some(p) = self.parents.get(out.last().map_or("", String::as_str)) {
+            if out.contains(p) {
+                break;
+            }
+            out.push(p.clone());
+        }
+        out
+    }
+
+    /// Ids in screen order for the current view, each with the group it
+    /// belongs to (its section, or in the tree its top-level bean), for Tab.
+    pub fn visible(&self, sel: &Selection) -> Vec<(String, String)> {
+        if sel.tree {
+            let rows = self.tree(sel.show_done, sel.focus.as_deref());
+            let mut top = String::new();
+            rows.into_iter()
+                .map(|r| {
+                    if r.depth == 0 {
+                        top = r.card.id.clone();
+                    }
+                    (r.card.id, top.clone())
+                })
+                .collect()
+        } else {
+            self.visible_ids(sel.show_done, sel.filter)
+                .into_iter()
+                .map(|id| {
+                    let group = format!("{:?}", self.section_of(id));
+                    (id.to_string(), group)
+                })
+                .collect()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -204,6 +399,10 @@ pub struct Selection {
     pub show_done: bool,
     /// Only this section is shown, when set (a count tile was clicked).
     pub filter: Option<SectionKind>,
+    /// Beans by parent instead of by status (`t`).
+    pub tree: bool,
+    /// The tree shows only this bean and what hangs under it (`f`).
+    pub focus: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,37 +419,41 @@ impl Selection {
     /// Re-anchor after a reload: keep the selected bean if still visible,
     /// otherwise fall back to the first visible card.
     pub fn reconcile(&mut self, board: &Board) {
-        let ids = board.visible_ids(self.show_done, self.filter);
-        let keep = self.selected.as_deref().is_some_and(|s| ids.contains(&s));
+        if self.focus.as_deref().is_some_and(|f| board.card_of(f).is_none()) {
+            self.focus = None;
+        }
+        let ids = board.visible(self);
+        let keep = self
+            .selected
+            .as_deref()
+            .is_some_and(|s| ids.iter().any(|(i, _)| i == s));
         if !keep {
-            self.selected = ids.first().map(|s| s.to_string());
+            self.selected = ids.first().map(|(i, _)| i.clone());
         }
     }
 
     pub fn apply(&mut self, board: &Board, mv: Move) {
-        let ids = board.visible_ids(self.show_done, self.filter);
-        if ids.is_empty() {
+        let rows = board.visible(self);
+        if rows.is_empty() {
             self.selected = None;
             return;
         }
         let cur = self
             .selected
             .as_deref()
-            .and_then(|s| ids.iter().position(|i| *i == s))
+            .and_then(|s| rows.iter().position(|(i, _)| i == s))
             .unwrap_or(0);
-        let last = ids.len() - 1;
+        let last = rows.len() - 1;
         let next = match mv {
             Move::Up(n) => cur.saturating_sub(n),
             Move::Down(n) => (cur + n).min(last),
             Move::First => 0,
             Move::Last => last,
             Move::NextSection | Move::PrevSection => {
-                let here = board.section_of(ids[cur]);
-                let starts: Vec<usize> = (0..ids.len())
-                    .filter(|&i| i == 0 || board.section_of(ids[i]) != board.section_of(ids[i - 1]))
+                let starts: Vec<usize> = (0..rows.len())
+                    .filter(|&i| i == 0 || rows[i].1 != rows[i - 1].1)
                     .collect();
                 let my_start = starts.iter().rev().find(|&&s| s <= cur).copied().unwrap_or(0);
-                debug_assert_eq!(board.section_of(ids[my_start]), here);
                 if mv == Move::NextSection {
                     starts.iter().find(|&&s| s > cur).copied().unwrap_or(my_start)
                 } else if cur > my_start {
@@ -265,7 +468,36 @@ impl Selection {
                 }
             }
         };
-        self.selected = Some(ids[next].to_string());
+        self.selected = Some(rows[next].0.clone());
+    }
+
+    /// Switch between the status sections and the tree; a filter or focus
+    /// belongs to one view, so neither carries over.
+    pub fn toggle_tree(&mut self, board: &Board) {
+        self.tree = !self.tree;
+        self.filter = None;
+        self.focus = None;
+        self.reconcile(board);
+    }
+
+    /// Show only the selected bean's subtree (a leaf's parent's, so its
+    /// siblings show too), or the whole tree again when that is the focus.
+    pub fn toggle_focus(&mut self, board: &Board) {
+        let Some(sel) = self.selected.clone() else {
+            return;
+        };
+        let has_children = board.parents.values().any(|p| *p == sel);
+        let Some(target) = (if has_children {
+            Some(sel)
+        } else {
+            board.parents.get(&sel).cloned()
+        }) else {
+            return;
+        };
+        self.tree = true;
+        self.filter = None;
+        self.focus = (self.focus.as_deref() != Some(target.as_str())).then_some(target);
+        self.reconcile(board);
     }
 
     pub fn toggle_done(&mut self, board: &Board) {
@@ -278,8 +510,13 @@ impl Selection {
         self.set_filter(board, (self.filter != Some(kind)).then_some(kind));
     }
 
+    /// A filter is a status-view thing: setting one leaves the tree.
     pub fn set_filter(&mut self, board: &Board, filter: Option<SectionKind>) {
         self.filter = filter;
+        if filter.is_some() {
+            self.tree = false;
+            self.focus = None;
+        }
         self.reconcile(board);
     }
 }
@@ -419,8 +656,7 @@ mod tests {
         let b = sample();
         let mut s = Selection {
             selected: Some("p-2".into()),
-            show_done: false,
-            filter: None,
+            ..Selection::default()
         };
         s.apply(&b, Move::NextSection);
         assert_eq!(s.selected.as_deref(), Some("p-3"));
@@ -488,5 +724,129 @@ mod tests {
         let mut s = Selection::default();
         s.apply(&b, Move::Down(1));
         assert_eq!(s.selected, None);
+    }
+
+    fn child(id: &str, status: &str, kind: Kind, parent: Option<&str>) -> Bean {
+        let mut b = bean(id, status, "normal", 0, &[]);
+        b.kind = kind;
+        b.parent_id = parent.map(String::from);
+        b
+    }
+
+    /// `depth guides id rollup` per row, for compact assertions.
+    fn shape(rows: &[TreeRow]) -> Vec<String> {
+        rows.iter()
+            .map(|r| {
+                let rails: String = r.rails.iter().map(|&on| if on { '|' } else { '.' }).collect();
+                let edge = if r.depth == 0 {
+                    ""
+                } else if r.last {
+                    "`"
+                } else {
+                    "+"
+                };
+                format!("{rails}{edge}{} {}/{}", r.card.id, r.children.0, r.children.1)
+            })
+            .collect()
+    }
+
+    fn forest() -> Vec<Bean> {
+        vec![
+            child("p-t1", "todo", Kind::Task, None),
+            child("p-e1", "todo", Kind::Epic, Some("p-m1")),
+            child("p-m1", "in-progress", Kind::Milestone, None),
+            child("p-f1", "todo", Kind::Feature, Some("p-e1")),
+            child("p-f2", "completed", Kind::Feature, Some("p-e1")),
+            child("p-b1", "todo", Kind::Bug, Some("p-m1")),
+            child("p-x1", "scrapped", Kind::Task, Some("p-m1")),
+            child("p-o1", "todo", Kind::Task, Some("p-gone")),
+        ]
+    }
+
+    #[test]
+    fn tree_nests_by_parent_with_rails_and_child_rollups() {
+        let b = Board::build(&forest(), Some("p-"), 0, &HashSet::new());
+        assert_eq!(
+            shape(&b.tree(true, None)),
+            [
+                "p-m1 0/2",
+                "+p-e1 1/2",
+                "|+p-f1 0/0",
+                "|`p-f2 0/0",
+                "`p-b1 0/0",
+                "p-o1 0/0",
+                "p-t1 0/0",
+            ],
+            "containers first, done last; scrapped beans hidden; a missing parent makes a root"
+        );
+        assert_eq!(
+            shape(&b.tree(false, None)),
+            [
+                "p-m1 0/2",
+                "+p-e1 1/2",
+                "|`p-f1 0/0",
+                "`p-b1 0/0",
+                "p-o1 0/0",
+                "p-t1 0/0"
+            ],
+            "done beans hide unless something under them is open"
+        );
+    }
+
+    #[test]
+    fn a_done_parent_stays_while_a_child_is_open() {
+        let beans = vec![
+            child("p-e1", "completed", Kind::Epic, None),
+            child("p-t1", "todo", Kind::Task, Some("p-e1")),
+            child("p-e2", "completed", Kind::Epic, None),
+            child("p-t2", "completed", Kind::Task, Some("p-e2")),
+        ];
+        let b = Board::build(&beans, None, 0, &HashSet::new());
+        assert_eq!(shape(&b.tree(false, None)), ["p-e1 0/1", "`p-t1 0/0"]);
+    }
+
+    #[test]
+    fn focus_shows_one_subtree_and_a_cycle_shows_each_bean_once() {
+        let b = Board::build(&forest(), Some("p-"), 0, &HashSet::new());
+        assert_eq!(
+            shape(&b.tree(true, Some("p-e1"))),
+            ["p-e1 1/2", "+p-f1 0/0", "`p-f2 0/0"]
+        );
+        assert!(b.tree(true, Some("p-nope")).is_empty());
+        assert_eq!(b.lineage("p-f1"), ["p-f1", "p-e1", "p-m1"]);
+
+        let cycle = vec![
+            child("p-a", "todo", Kind::Task, Some("p-b")),
+            child("p-b", "todo", Kind::Task, Some("p-a")),
+        ];
+        let b = Board::build(&cycle, None, 0, &HashSet::new());
+        assert_eq!(shape(&b.tree(true, None)), ["p-a 0/1", "`p-b 0/1"]);
+        assert_eq!(b.lineage("p-a"), ["p-a", "p-b"]);
+    }
+
+    #[test]
+    fn in_the_tree_tab_jumps_between_top_level_beans() {
+        let b = Board::build(&forest(), Some("p-"), 0, &HashSet::new());
+        let mut s = Selection::default();
+        s.toggle_tree(&b);
+        assert_eq!(s.selected.as_deref(), Some("p-m1"));
+        s.apply(&b, Move::NextSection);
+        assert_eq!(s.selected.as_deref(), Some("p-o1"));
+        s.apply(&b, Move::PrevSection);
+        assert_eq!(s.selected.as_deref(), Some("p-m1"));
+        s.apply(&b, Move::Down(2));
+        assert_eq!(s.selected.as_deref(), Some("p-f1"));
+        s.toggle_focus(&b);
+        assert_eq!(s.focus.as_deref(), Some("p-e1"), "a leaf focuses its parent's subtree");
+        assert_eq!(s.selected.as_deref(), Some("p-f1"));
+        s.toggle_focus(&b);
+        assert_eq!(s.focus, None, "again shows all");
+        s.apply(&b, Move::Last);
+        s.toggle_focus(&b);
+        assert_eq!(s.focus, None, "a lone root has nothing to focus");
+        s.apply(&b, Move::First);
+        s.toggle_focus(&b);
+        s.set_filter(&b, Some(SectionKind::UpNext));
+        assert!(!s.tree && s.focus.is_none(), "a status filter leaves the tree");
     }
 }

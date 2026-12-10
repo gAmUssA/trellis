@@ -27,4 +27,4 @@
   │ ▌• demo-c4o0  Pick the stack                normal                6w    │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
-  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z hide done    r refresh    ? keys    q quit       07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    t tree    n next waiting    z hide done    ? keys    q quit          07:00:00

@@ -27,4 +27,4 @@
   │  • demo-t8h0  Several projects in …         deferred              9w    │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
-  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z show done    r refresh    ? keys    q quit       07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    t tree    n next waiting    z show done    ? keys    q quit          07:00:00

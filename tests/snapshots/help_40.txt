@@ -7,8 +7,6 @@
  ■ IN PROGRESS ────────────────────── 2
  ▌◆ Milestone 1: read-only board
  ▌  m1a0 · milestone · ! · 6d
-  ✦ Sections grouped by what to do ne…
-    f3c0 · feature · 9h
 ┌ KEYS ────────────────────────────────┐
 │ ↑ ↓  k j  move                       │
 │ g G       first / last               │
@@ -17,6 +15,9 @@
 │ Enter     start agent or jump to it  │
 │ Space o   read / close the bean      │
 │ ^d ^u     scroll the open bean       │
+│ t         tree by parent / by status │
+│ f         only this branch / all     │
+│ p         go to the parent bean      │
 │ n         next agent that needs you  │
 │ z         show / hide done           │
 │ 1-6       one section; again all     │
@@ -27,7 +28,6 @@
 │ r         reload now                 │
 │ q         quit                       │
 └ any key closes ──────────────────────┘
-  • Several projects in one pane
     t8h0 · task · 9w
 
  ■ BLOCKED ────────────────────────── 1

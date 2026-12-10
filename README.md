@@ -67,9 +67,12 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `n` | select the next bean whose agent needs you and focus it |
 | `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays) |
 | `z` | show or hide done |
+| `t` | switch between sections by status and a tree by parent (milestone → epic → feature/task), with rails and each parent's `▾ done/total` children |
+| `f` | in the tree: show only the selected bean's subtree; `Esc` or `f` again shows all |
+| `p` | select the selected bean's parent |
 | click a count tile | show only that section (IN PROGRESS, UP NEXT, …); click it again to show all |
-| `1`–`6` | the same from the keyboard, in tile order (`1` NEEDS YOU … `6` DONE) |
-| `0` / `Esc` | show all sections (`Esc` closes an open bean first) |
+| `1`–`6` | the same from the keyboard, in tile order (`1` NEEDS YOU … `6` DONE); from the tree, back to the sections |
+| `0` / `Esc` | show all sections (`Esc` closes an open bean, then a tree focus, first) |
 | `r` | reload now (also retries after an error) |
 | `?` | key help |
 | `q`, `Ctrl-c` | quit |
