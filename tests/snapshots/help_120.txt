@@ -2,29 +2,29 @@
   BEANS  /  sample · ~/projects/demo                                                                            ● LIVE
   ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   IN PROGRESS            │ UP NEXT              │ BLOCKED              │ DRAFT                │ DONE
-  2                      │ 9                    │ 1                    │ 1                    │ 3
-
-  BOARD, BY STATUS                      ┌ KEYS ────────────────────────────────┐                 16 beans · 1 scrapped
-  ██████████████████████████████████████│ ↑ ↓  k j  move                       │██████████████████████████████████████
-  ██████████████████████████████████████│ g G       first / last               │██████████████████████████████████████
-  ■ in progress   ■ up next   ■ blocked │ ^u ^d     half page                  │
-                                        │ Tab ⇧Tab  next / prev section        │
-  ┌ BOARD ──────────────────────────────│ Enter     start agent or jump to it  │AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                 │ Space o   read / close the bean      │none yet · ⏎ on a bean starts one    │
-  │  ■ IN PROGRESS  2                   │ ^d ^u     scroll the open bean       │─────────────────────────────────────┘
-  │ ▌◆ demo-m1a0  Milestone 1: read-on… │ n         next agent that needs you  │EVENTS ──────────────────────────────┐
-  │  ✦ demo-f3c0  Sections grouped by … │ z         show / hide done           │quiet so far                         │
-  │  ■ UP NEXT  9                       │ 1-6       one section; again all     │                                     │
-  │  ✖ demo-b4d0  Board flickers on re… │ 0  Esc    all sections               │                                     │
-  │  • demo-t5e0  Snapshot tests at 40… │ click     a tile: only its section   │                                     │
-  │  • demo-t6f0  Narrow layout drops … │ click     a card: read it            │                                     │
-  │  • demo-w3n0  Odd priority is kept  │ X X       close the bean's agent     │                                     │
-  │  • demo-u2m0  日本語のタイトルで幅… │ r         reload now                 │                                     │
-  │  • demo-t0j0  Jump to an agent tab… │ q         quit                       │                                     │
-  │  ◇ demo-e2b0  Agent dispatch from … └ any key closes ──────────────────────┘                                     │
-  │  • demo-t7g0  A very long title th…         low                   2w    │ │                                      │
+  2                      │ 9            ┌ KEYS ────────────────────────────────┐              │ 3
+                                        │ ↑ ↓  k j  move                       │
+  BOARD, BY STATUS                      │ g G       first / last               │                 16 beans · 1 scrapped
+  ██████████████████████████████████████│ ^u ^d     half page                  │██████████████████████████████████████
+  ██████████████████████████████████████│ Tab ⇧Tab  next / prev section        │██████████████████████████████████████
+  ■ in progress   ■ up next   ■ blocked │ Enter     start agent or jump to it  │
+                                        │ Space o   read / close the bean      │
+  ┌ BOARD ──────────────────────────────│ ^d ^u     scroll the open bean       │AGENTS ──────────────────────────────┐
+  │    BEAN       TITLE                 │ t         tree by parent / by status │none yet · ⏎ on a bean starts one    │
+  │  ■ IN PROGRESS  2                   │ f         only this branch / all     │─────────────────────────────────────┘
+  │ ▌◆ demo-m1a0  Milestone 1: read-on… │ p         go to the parent bean      │EVENTS ──────────────────────────────┐
+  │  ✦ demo-f3c0  Sections grouped by … │ n         next agent that needs you  │quiet so far                         │
+  │  ■ UP NEXT  9                       │ z         show / hide done           │                                     │
+  │  ✖ demo-b4d0  Board flickers on re… │ 1-6       one section; again all     │                                     │
+  │  • demo-t5e0  Snapshot tests at 40… │ 0  Esc    all sections               │                                     │
+  │  • demo-t6f0  Narrow layout drops … │ click     a tile: only its section   │                                     │
+  │  • demo-w3n0  Odd priority is kept  │ click     a card: read it            │                                     │
+  │  • demo-u2m0  日本語のタイトルで幅… │ X X       close the bean's agent     │                                     │
+  │  • demo-t0j0  Jump to an agent tab… │ r         reload now                 │                                     │
+  │  ◇ demo-e2b0  Agent dispatch from … │ q         quit                       │                                     │
+  │  • demo-t7g0  A very long title th… └ any key closes ──────────────────────┘                                     │
   │  • demo-t8h0  Several projects in …         deferred              9w    │ │                                      │
   │  ■ BLOCKED  1                                                           │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
-  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z show done    r refresh    ? keys    q quit       07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    t tree    n next waiting    z show done    ? keys    q quit          07:00:00

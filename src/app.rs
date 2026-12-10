@@ -413,6 +413,10 @@ impl App {
                 if self.selection.filter.is_some_and(|f| f != section) {
                     self.selection.filter = None;
                 }
+                let focus = self.selection.focus.clone();
+                if focus.is_some_and(|f| !self.board.lineage(id).contains(&f)) {
+                    self.selection.focus = None;
+                }
                 self.selection.selected = Some(id.to_string());
                 true
             }
@@ -640,8 +644,27 @@ impl App {
                 self.selection.toggle_filter(&self.board, kind);
                 return None;
             }
+            KeyCode::Esc if self.selection.focus.is_some() => {
+                self.selection.focus = None;
+                self.selection.reconcile(&self.board);
+                return None;
+            }
             KeyCode::Char('0') | KeyCode::Esc => {
                 self.selection.set_filter(&self.board, None);
+                return None;
+            }
+            KeyCode::Char('t') => {
+                self.selection.toggle_tree(&self.board);
+                return None;
+            }
+            KeyCode::Char('f') => {
+                self.selection.toggle_focus(&self.board);
+                return None;
+            }
+            KeyCode::Char('p') => {
+                let id = self.selection.selected.clone()?;
+                let parent = self.board.parents.get(&id)?.clone();
+                self.select_bean(&parent);
                 return None;
             }
             KeyCode::Up | KeyCode::Char('k') => Move::Up(1),

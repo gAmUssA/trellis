@@ -571,3 +571,72 @@ fn the_bean_scrolls_clamps_and_starts_at_the_top_for_the_next_one() {
     assert_eq!(app.detail.scroll, 0, "another bean starts at the top");
     assert_eq!(app.selection.selected.as_deref(), Some("demo-t6f0"));
 }
+
+#[test]
+fn t_shows_beans_by_parent_with_rails_and_rollups() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('t'));
+    assert!(app.selection.tree);
+    both("tree", &mut app);
+}
+
+#[test]
+fn f_focuses_a_subtree_and_esc_steps_back_out() {
+    use trellis::board::SectionKind;
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('t'));
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(app.selection.focus.as_deref(), Some("demo-m1a0"));
+    both("tree_focus", &mut app);
+    let text = render_text(&mut app, NARROW.0, NARROW.1);
+    assert!(text.contains("▸ only m1a0 Milestone 1"), "{text}");
+    assert!(
+        !text.contains("Agent dispatch"),
+        "other top-level beans are hidden:\n{text}"
+    );
+
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.detail.open);
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.detail.open, "Esc closes the bean first");
+    assert!(app.selection.focus.is_some());
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.selection.focus, None, "then the focus");
+    assert!(app.selection.tree, "and stays in the tree");
+
+    press(&mut app, KeyCode::Char('2'));
+    assert!(!app.selection.tree, "a section filter is the status view");
+    assert_eq!(app.selection.filter, Some(SectionKind::InProgress));
+}
+
+#[test]
+fn p_goes_to_the_parent_and_selecting_outside_a_focus_leaves_it() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('t'));
+    assert!(app.select_bean("demo-f9i0"));
+    press(&mut app, KeyCode::Char('f'));
+    assert_eq!(
+        app.selection.focus.as_deref(),
+        Some("demo-e2b0"),
+        "a leaf focuses its family"
+    );
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(app.selection.selected.as_deref(), Some("demo-e2b0"));
+    assert_eq!(
+        app.selection.focus.as_deref(),
+        Some("demo-e2b0"),
+        "the parent is inside the focus"
+    );
+    press(&mut app, KeyCode::Char('p'));
+    assert_eq!(
+        app.selection.selected.as_deref(),
+        Some("demo-e2b0"),
+        "a root has no parent"
+    );
+    let text = render_text(&mut app, WIDE.0, WIDE.1);
+    let (_, row) = row_with(&text, "demo-e2b0");
+    assert!(row.contains("◇ Agent dispatch") && row.contains("▾ 0/2"), "{row}");
+    assert!(app.select_bean("demo-t5e0"));
+    assert_eq!(app.selection.focus, None, "a bean outside the focus clears it");
+}

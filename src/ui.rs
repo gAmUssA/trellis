@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph, Wr
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{Agent, App, Load, Mark, Tone};
-use crate::board::{Card, SectionKind};
+use crate::board::{Card, SectionKind, TreeRow};
 use crate::model::{Bean, Priority, Status};
 use crate::status::{AgentState, ProgramStatus};
 use crate::theme::Theme;
@@ -562,6 +562,7 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
             ("↑↓", "select"),
             ("⏎", "start/jump"),
             ("␣", "read"),
+            ("t", if app.selection.tree { "by status" } else { "tree" }),
             ("n", "next waiting"),
             (
                 "z",
@@ -571,7 +572,6 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
                     "show done"
                 },
             ),
-            ("r", "refresh"),
             ("?", "keys"),
             ("q", "quit"),
         ],
@@ -686,6 +686,9 @@ fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
         ("Enter", "start agent or jump to it"),
         ("Space o", "read / close the bean"),
         ("^d ^u", "scroll the open bean"),
+        ("t", "tree by parent / by status"),
+        ("f", "only this branch / all"),
+        ("p", "go to the parent bean"),
         ("n", "next agent that needs you"),
         ("z", "show / hide done"),
         ("1-6", "one section; again all"),
@@ -895,7 +898,126 @@ fn card_agent<'a>(app: &'a App, id: &str, starting: &'a Agent) -> Option<&'a Age
         .or_else(|| app.launching.as_ref().filter(|l| l.bean == id).map(|_| starting))
 }
 
+/// Rails and the branch into a tree row: `│ ├╴`. Empty for a root.
+fn guides(r: &TreeRow) -> String {
+    if r.depth == 0 {
+        return String::new();
+    }
+    let mut g: String = r.rails.iter().map(|&on| if on { "│ " } else { "  " }).collect();
+    g.push_str(if r.last { "└╴" } else { "├╴" });
+    g
+}
+
+/// What sits under a tree row's guides on its later lines: the rails only.
+fn guides_below(r: &TreeRow) -> String {
+    if r.depth == 0 {
+        return String::new();
+    }
+    let mut g: String = r.rails.iter().map(|&on| if on { "│ " } else { "  " }).collect();
+    g.push_str(if r.last { "  " } else { "│ " });
+    g
+}
+
+/// `▾ 2/5` for a bean with children: how many of them are done.
+fn rollup(t: &Theme, r: &TreeRow) -> Option<(String, Style)> {
+    let (done, total) = r.children;
+    (total > 0).then(|| (rollup_text(done, total), checklist_style(t, done, total)))
+}
+
+/// The focused bean above a focused tree: `▸ in m1a0 Milestone 1`.
+fn focus_line(app: &App, w: usize) -> Option<Line<'static>> {
+    let t = &app.theme;
+    let id = app.selection.focus.as_deref()?;
+    let short = crate::board::short_id(id, app.prefix.as_deref());
+    let title = app.beans.iter().find(|b| b.id == id).map_or("", |b| b.title.as_str());
+    let text = format!("▸ only {short} {title}");
+    let hint = "  esc: all";
+    let room = w.saturating_sub(hint.width());
+    Some(Line::from(vec![
+        Span::styled(truncate(&text, room), Style::new().fg(t.accent)),
+        Span::styled(hint, t.dimmed()),
+    ]))
+}
+
+fn empty_tree_note(app: &App, w: usize) -> Line<'static> {
+    let mut note = String::from("  Nothing open here.");
+    if !app.selection.show_done {
+        note.push_str(" z shows done.");
+    }
+    Line::from(Span::styled(truncate(&note, w), app.theme.dimmed()))
+}
+
+fn narrow_tree_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
+    let t = &app.theme;
+    let starting = Agent::default();
+    let selected = app.selection.selected.as_deref();
+    let tree = app.board.tree(app.selection.show_done, app.selection.focus.as_deref());
+    let mut rows: Vec<Row> = focus_line(app, w)
+        .into_iter()
+        .map(|line| Row { line, card: None })
+        .collect();
+    if tree.is_empty() {
+        rows.push(Row {
+            line: empty_tree_note(app, w),
+            card: None,
+        });
+    }
+    for r in &tree {
+        let card = &r.card;
+        let sel = selected == Some(card.id.as_str());
+        let done = r.section == SectionKind::Done;
+        let agent = card_agent(app, &card.id, &starting);
+        let lead = guides(r);
+        let l1 = vec![
+            bar_span(t, selected == Some(card.id.as_str())),
+            Span::styled(lead.clone(), t.faintly()),
+            Span::styled(card.kind.glyph().to_string(), Style::new().fg(t.section(r.section))),
+            Span::raw(" "),
+            Span::styled(
+                truncate(&card.title, w.saturating_sub(4 + lead.width())),
+                if done || card.priority == Priority::Deferred {
+                    t.dimmed()
+                } else {
+                    t.plain()
+                },
+            ),
+        ];
+        let sep = || Span::styled(" · ", t.faintly());
+        let mut meta = vec![
+            bar_span(t, sel),
+            Span::styled(guides_below(r), t.faintly()),
+            Span::raw("  "),
+            Span::styled(card.short_id.clone(), t.dimmed()),
+        ];
+        if let Some((text, style)) = rollup(t, r) {
+            meta.push(sep());
+            meta.push(Span::styled(text, style));
+        }
+        if let Some((d, n)) = card.checklist {
+            meta.push(sep());
+            meta.push(Span::styled(check_text(d, n), checklist_style(t, d, n)));
+        }
+        if let Some(b) = &card.blocker {
+            meta.push(sep());
+            meta.push(Span::styled(format!("⛓ {b}"), Style::new().fg(t.warn)));
+        }
+        meta.push(sep());
+        meta.push(Span::styled(card.age.clone(), t.dimmed()));
+        let meta = spread(meta, vec![agent_slot(t, agent, now)], w);
+        for line in [finish(t, l1, sel, w), finish(t, meta, sel, w)] {
+            rows.push(Row {
+                line,
+                card: Some(card.id.clone()),
+            });
+        }
+    }
+    rows
+}
+
 fn narrow_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
+    if app.selection.tree {
+        return narrow_tree_rows(app, w, now);
+    }
     let t = &app.theme;
     let starting = Agent::default();
     let filter = app.selection.filter;
@@ -961,6 +1083,10 @@ fn check_text(done: usize, total: usize) -> String {
     format!("☑ {done}/{total}")
 }
 
+fn rollup_text(done: usize, total: usize) -> String {
+    format!("▾ {done}/{total}")
+}
+
 const PRIO_W: usize = 10;
 const BLOCK_W: usize = 8;
 const PARENT_W: usize = 7;
@@ -972,14 +1098,24 @@ fn cols(app: &App, w: usize) -> Cols {
     // The blocker column only takes room when some card has something to show in it.
     let blocker = cards().any(|c| c.blocker.is_some() || c.odd_status.is_some());
     let blocker_w = if blocker { BLOCK_W + 2 } else { 0 };
+    let tree = app.selection.tree;
+    let mut kids: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    if tree {
+        for p in app.board.parents.values() {
+            *kids.entry(p.as_str()).or_default() += 1;
+        }
+    }
     let check = cards()
-        .filter_map(|c| c.checklist)
-        .map(|(d, n)| check_text(d, n).width())
+        .filter_map(|c| match c.checklist {
+            Some((d, n)) => Some(check_text(d, n).width()),
+            // A parent's rollup (`▾ 2/5`) shares the column in the tree.
+            None => kids.get(c.id.as_str()).map(|n| rollup_text(*n, *n).width()),
+        })
         .max()
         .unwrap_or(0);
     let check_w = if check > 0 { check + 2 } else { 0 };
     let fixed = 3 + id + 2 + 2 + PRIO_W + blocker_w + check_w + AGE_W + 1 + 2;
-    let parent = w.saturating_sub(fixed + PARENT_W + 2) >= TITLE_MIN_WITH_PARENT;
+    let parent = !tree && w.saturating_sub(fixed + PARENT_W + 2) >= TITLE_MIN_WITH_PARENT;
     let fixed = fixed + if parent { PARENT_W + 2 } else { 0 };
     Cols {
         id,
@@ -990,10 +1126,11 @@ fn cols(app: &App, w: usize) -> Cols {
     }
 }
 
-fn wide_header(t: &Theme, c: &Cols, w: usize) -> Line<'static> {
+/// In the tree the check column also holds a parent's rollup, so it reads DONE.
+fn wide_header(t: &Theme, c: &Cols, w: usize, tree: bool) -> Line<'static> {
     let mut s = format!("   {}  {}  ", fit("BEAN", c.id), fit("TITLE", c.title));
     if c.check > 0 {
-        s.push_str(&fit("CHECK", c.check));
+        s.push_str(&fit(if tree { "DONE" } else { "CHECK" }, c.check));
         s.push_str("  ");
     }
     s.push_str(&fit("PRIORITY", PRIO_W));
@@ -1038,18 +1175,35 @@ struct RowCtx<'a> {
     now: i64,
 }
 
-fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: Option<&Agent>) -> Line<'static> {
+fn wide_card(
+    x: &RowCtx,
+    card: &Card,
+    kind: SectionKind,
+    selected: bool,
+    agent: Option<&Agent>,
+    tree: Option<&TreeRow>,
+) -> Line<'static> {
     let (t, c) = (x.t, x.c);
-    let dim = card.priority == Priority::Deferred;
+    let dim = card.priority == Priority::Deferred || (tree.is_some() && kind == SectionKind::Done);
+    let glyph = Span::styled(card.kind.glyph().to_string(), Style::new().fg(t.section(kind)));
     let mut spans = vec![
         bar_span(t, selected),
-        Span::styled(card.kind.glyph().to_string(), Style::new().fg(t.section(kind))),
+        if tree.is_some() { Span::raw(" ") } else { glyph.clone() },
         Span::raw(" "),
         Span::styled(fit(&card.id, c.id), t.dimmed()),
         Span::raw("  "),
     ];
     let title_style = if dim { t.dimmed() } else { t.plain() };
-    let title_w = c.title;
+    let mut title_w = c.title;
+    if let Some(r) = tree {
+        // The type glyph follows the rails so the structure reads left to right.
+        let lead = guides(r);
+        let lead_w = lead.width().min(title_w / 2);
+        spans.push(Span::styled(fit(&lead, lead_w), t.faintly()));
+        spans.push(glyph);
+        spans.push(Span::raw(" "));
+        title_w = title_w.saturating_sub(lead_w + 2);
+    }
     match agent.and_then(Agent::status).filter(|s| s.state.needs_you()) {
         Some(status) => {
             // Title and the agent's question share the title column.
@@ -1062,9 +1216,12 @@ fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: 
     }
     spans.push(Span::raw("  "));
     if c.check > 0 {
-        let (text, style) = card.checklist.map_or((String::new(), t.dimmed()), |(d, n)| {
-            (check_text(d, n), checklist_style(t, d, n))
-        });
+        let roll = tree.map(|r| r.children).filter(|(_, n)| *n > 0);
+        let (text, style) = match (card.checklist, roll) {
+            (Some((d, n)), _) => (check_text(d, n), checklist_style(t, d, n)),
+            (None, Some((d, n))) => (rollup_text(d, n), checklist_style(t, d, n)),
+            (None, None) => (String::new(), t.dimmed()),
+        };
         spans.push(Span::styled(fit(&text, c.check), style));
         spans.push(Span::raw("  "));
     }
@@ -1097,7 +1254,7 @@ fn wide_card(x: &RowCtx, card: &Card, kind: SectionKind, selected: bool, agent: 
 
 fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     let t = app.theme;
-    let block = panel("BOARD", &t);
+    let block = panel(if app.selection.tree { "TREE" } else { "BOARD" }, &t);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height < 2 {
@@ -1105,7 +1262,10 @@ fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     }
     let w = inner.width as usize;
     let c = cols(app, w);
-    frame.render_widget(Paragraph::new(wide_header(&t, &c, w)), Rect { height: 1, ..inner });
+    frame.render_widget(
+        Paragraph::new(wide_header(&t, &c, w, app.selection.tree)),
+        Rect { height: 1, ..inner },
+    );
     let list = Rect {
         y: inner.y + 1,
         height: inner.height - 1,
@@ -1113,10 +1273,33 @@ fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     };
     let ctx = RowCtx { t: &t, c: &c, w, now };
 
-    let filter = app.selection.filter;
-    let show_done = app.selection.show_done || filter == Some(SectionKind::Done);
     let selected = app.selection.selected.clone();
     let starting = Agent::default();
+    if app.selection.tree {
+        let tree = app.board.tree(app.selection.show_done, app.selection.focus.as_deref());
+        let mut rows: Vec<Row> = focus_line(app, w)
+            .into_iter()
+            .map(|line| Row { line, card: None })
+            .collect();
+        if tree.is_empty() {
+            rows.push(Row {
+                line: empty_tree_note(app, w),
+                card: None,
+            });
+        }
+        for r in &tree {
+            let sel = selected.as_deref() == Some(r.card.id.as_str());
+            let agent = card_agent(app, &r.card.id, &starting);
+            rows.push(Row {
+                line: wide_card(&ctx, &r.card, r.section, sel, agent, Some(r)),
+                card: Some(r.card.id.clone()),
+            });
+        }
+        draw_rows(frame, list, app, rows);
+        return;
+    }
+    let filter = app.selection.filter;
+    let show_done = app.selection.show_done || filter == Some(SectionKind::Done);
     let mut rows = vec![];
     for section in &app.board.sections {
         let n = section.cards.len();
@@ -1142,7 +1325,14 @@ fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
         }
         for card in &section.cards {
             let sel = selected.as_deref() == Some(card.id.as_str());
-            let line = wide_card(&ctx, card, section.kind, sel, card_agent(app, &card.id, &starting));
+            let line = wide_card(
+                &ctx,
+                card,
+                section.kind,
+                sel,
+                card_agent(app, &card.id, &starting),
+                None,
+            );
             rows.push(Row {
                 line,
                 card: Some(card.id.clone()),
