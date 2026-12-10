@@ -249,7 +249,8 @@ fn the_canvas_is_painted_and_ansi_theme_leaves_it_to_the_terminal() {
 #[test]
 fn wide_titles_take_the_blocker_column_when_nothing_is_blocked() {
     let shown = |app: &mut App| {
-        let (_, row) = row_with(&render_text(app, 120, 30), "demo-t7g0");
+        // Wide enough that the parent column stays in both layouts.
+        let (_, row) = row_with(&render_text(app, 160, 30), "demo-t7g0");
         let title = "A very long title that keeps going well past any sensible width";
         (1..=title.len()).rev().find(|&n| row.contains(&title[..n])).unwrap()
     };
@@ -449,4 +450,124 @@ fn number_keys_filter_like_the_tiles_and_0_clears() {
     press(&mut app, KeyCode::Char('4'));
     press(&mut app, KeyCode::Esc);
     assert_eq!(app.selection.filter, None);
+}
+
+fn ctrl(app: &mut App, c: char) {
+    app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+}
+
+fn wheel(app: &mut App, down: bool, column: u16, row: u16) {
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
+    let kind = if down {
+        MouseEventKind::ScrollDown
+    } else {
+        MouseEventKind::ScrollUp
+    };
+    app.on_mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn space_opens_the_selected_bean_rendered_from_markdown() {
+    use ratatui::style::Modifier;
+    let mut app = loaded();
+    assert!(app.select_bean("demo-t5e0"));
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.detail.open);
+    both("detail", &mut app);
+    let text = render_text(&mut app, 60, 50);
+    for line in [
+        "Snapshot tests at 40 and 120 columns",
+        "↑ in   ◐ m1a0 Milestone 1: read-only board",
+        "▰▰▰▰▱▱▱▱▱▱▱▱ 2/5",
+        "Checklist",
+        "✓ Fixed clock and fixture project",
+        "☐ Detail panel frames",
+        "  ☐ narrow",
+        "│ cargo test --test render",
+    ] {
+        assert!(text.contains(line), "missing {line:?} in\n{text}");
+    }
+    let buf = buffer(&mut app, 60, 50);
+    let (y, line) = row_with(&text, "✓ Fixed clock");
+    let x = line.chars().take_while(|c| *c != 'F').count() as u16;
+    assert!(
+        buf[(x, y as u16)].modifier.contains(Modifier::CROSSED_OUT),
+        "done items are struck through"
+    );
+    let (y, line) = row_with(&text, "☐ Detail panel");
+    let x = line.chars().take_while(|c| *c != 'D').count() as u16;
+    assert!(!buf[(x, y as u16)].modifier.contains(Modifier::CROSSED_OUT));
+    press(&mut app, KeyCode::Char(' '));
+    assert!(!app.detail.open, "space again closes it");
+}
+
+#[test]
+fn a_milestone_lists_its_children_and_how_many_are_done() {
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('o'));
+    let text = render_text(&mut app, WIDE.0, 44);
+    assert!(text.contains("CHILDREN 2/5 done"), "{text}");
+    assert!(text.contains("✓ c5p0 Read beans through the CLI"), "{text}");
+    assert!(text.contains("◐ f3c0 Sections grouped by what to do next"), "{text}");
+}
+
+#[test]
+fn a_click_on_a_card_opens_it_and_never_starts_it() {
+    use trellis::board::SectionKind;
+    let mut app = loaded();
+    press(&mut app, KeyCode::Char('3'));
+    let text = render_text(&mut app, WIDE.0, WIDE.1);
+    let (y, line) = row_with(&text, "Board flick");
+    let x = line.find("demo-b4d0").unwrap() as u16;
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let cmd = app.on_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: x,
+        row: y as u16,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(cmd, None, "a click never starts a team");
+    assert_eq!(app.selection.selected.as_deref(), Some("demo-b4d0"));
+    assert!(app.detail.open);
+    assert!(render_text(&mut app, WIDE.0, WIDE.1).contains("Reproduce at 120 columns"));
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.detail.open, "Esc closes the bean first");
+    assert_eq!(app.selection.filter, Some(SectionKind::UpNext), "and keeps the filter");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.selection.filter, None);
+}
+
+#[test]
+fn the_bean_scrolls_clamps_and_starts_at_the_top_for_the_next_one() {
+    let mut app = loaded();
+    assert!(app.select_bean("demo-t5e0"));
+    press(&mut app, KeyCode::Char(' '));
+    render_text(&mut app, 40, 16);
+    let page = app.detail.page;
+    assert!(page > 0);
+    ctrl(&mut app, 'd');
+    render_text(&mut app, 40, 16);
+    assert_eq!(app.detail.scroll, page / 2);
+    for _ in 0..20 {
+        ctrl(&mut app, 'd');
+    }
+    let text = render_text(&mut app, 40, 16);
+    assert!(text.contains("details."), "the last line is reachable:\n{text}");
+    let at_end = app.detail.scroll;
+    ctrl(&mut app, 'd');
+    render_text(&mut app, 40, 16);
+    assert_eq!(app.detail.scroll, at_end, "scroll stops at the last line");
+    let area = app.detail.area.unwrap();
+    wheel(&mut app, false, area.x + 2, area.y + 2);
+    render_text(&mut app, 40, 16);
+    assert_eq!(app.detail.scroll, at_end - 3, "the wheel over the bean scrolls it");
+    press(&mut app, KeyCode::Down);
+    render_text(&mut app, 40, 16);
+    assert_eq!(app.detail.scroll, 0, "another bean starts at the top");
+    assert_eq!(app.selection.selected.as_deref(), Some("demo-t6f0"));
 }

@@ -62,18 +62,24 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `Ctrl-u` / `Ctrl-d`, `PgUp` / `PgDn` | half / full page |
 | `Tab` / `Shift-Tab` | next / previous section |
 | `Enter` | start agent work for the bean; again: jump to it |
+| `Space` / `o`, click a card | read the bean: its body as rendered Markdown, with parent, blockers, children and a checklist bar; again (or `Esc`) closes |
+| `Ctrl-d` / `Ctrl-u`, `PgDn` / `PgUp`, wheel over it | scroll the open bean; `↑` `↓` move to the next bean |
 | `n` | select the next bean whose agent needs you and focus it |
 | `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays) |
 | `z` | show or hide done |
 | click a count tile | show only that section (IN PROGRESS, UP NEXT, …); click it again to show all |
 | `1`–`6` | the same from the keyboard, in tile order (`1` NEEDS YOU … `6` DONE) |
-| `0` / `Esc` | show all sections |
+| `0` / `Esc` | show all sections (`Esc` closes an open bean first) |
 | `r` | reload now (also retries after an error) |
 | `?` | key help |
 | `q`, `Ctrl-c` | quit |
 
+Cards with a checklist show how much of it is ticked (`☑ 2/5`); in the bean
+view `- [x]` items read `✓` and struck through, `- [ ]` items `☐`. A click
+only opens a bean: starting an agent stays on Enter.
+
 The board reloads by itself within a second of any bean file changing.
-trellis takes the mouse for tile clicks and the wheel; to select text in its
+trellis takes the mouse for tile and card clicks and the wheel; to select text in its
 pane, hold your terminal's selection modifier (Shift in most terminals).
 `--select BEAN_ID` starts with that bean selected.
 

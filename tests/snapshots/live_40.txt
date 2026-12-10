@@ -16,7 +16,7 @@
 
  ■ UP NEXT ────────────────────────── 8
   • Snapshot tests at 40 and 120 colu…
-    t5e0 · task · ! · 1d             ◐
+    t5e0 · task · ☑ 2/5 · ! · 1d     ◐
   • Narrow layout drops the project p…
     t6f0 · task · 5d                 ✓
   • Odd priority is kept

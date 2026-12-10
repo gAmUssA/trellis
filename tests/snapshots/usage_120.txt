@@ -11,20 +11,20 @@
   ■ in progress   ■ up next   ■ blocked   ■ draft   ■ done
 
   ┌ BOARD ──────────────────────────────────────────────────────────────────┐ ┌ AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                PRIORITY  BLOCKED   PARENT    AGE    │ │ none yet · ⏎ on a bean starts one    │
+  │    BEAN       TITLE                  CHECK  PRIORITY  BLOCKED    AGE    │ │ none yet · ⏎ on a bean starts one    │
   │  ■ IN PROGRESS  2                                                       │ └──────────────────────────────────────┘
-  │ ▌◆ demo-m1a0  Milestone 1: read-…  high                           6d    │ ┌ EVENTS ──────────────────────────────┐
-  │  ✦ demo-f3c0  Sections grouped b…  normal              ↑ m1a0     9h    │ │ quiet so far                         │
+  │ ▌◆ demo-m1a0  Milestone 1: read-on…         high                  6d    │ ┌ EVENTS ──────────────────────────────┐
+  │  ✦ demo-f3c0  Sections grouped by …         normal                9h    │ │ quiet so far                         │
   │  ■ UP NEXT  9                                                           │ │                                      │
-  │  ✖ demo-b4d0  Board flickers on …  critical            ↑ m1a0     7h    │ │                                      │
-  │  • demo-t5e0  Snapshot tests at …  high                ↑ m1a0     1d    │ │                                      │
-  │  • demo-t6f0  Narrow layout drop…  normal                         5d    │ │                                      │
-  │  • demo-w3n0  Odd priority is ke…  someday                        9d    │ │                                      │
-  │  • demo-u2m0  日本語のタイトルで…  normal                        11d    │ │                                      │
-  │  • demo-t0j0  Jump to an agent t…  normal              ↑ e2b0     2w    │ │                                      │
-  │  ◇ demo-e2b0  Agent dispatch fro…  normal                         2w    │ │                                      │
-  │  • demo-t7g0  A very long title …  low                            2w    │ │                                      │
-  │  • demo-t8h0  Several projects i…  deferred                       9w    │ │                                      │
+  │  ✖ demo-b4d0  Board flickers on re…  ☑ 2/2  critical              7h    │ │                                      │
+  │  • demo-t5e0  Snapshot tests at 40…  ☑ 2/5  high                  1d    │ │                                      │
+  │  • demo-t6f0  Narrow layout drops …         normal                5d    │ │                                      │
+  │  • demo-w3n0  Odd priority is kept          someday               9d    │ │                                      │
+  │  • demo-u2m0  日本語のタイトルで幅…         normal               11d    │ │                                      │
+  │  • demo-t0j0  Jump to an agent tab…         normal                2w    │ │                                      │
+  │  ◇ demo-e2b0  Agent dispatch from …         normal                2w    │ │                                      │
+  │  • demo-t7g0  A very long title th…         low                   2w    │ │                                      │
+  │  • demo-t8h0  Several projects in …         deferred              9w    │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
-  ↑↓ select    ⏎ start/jump    n next waiting    ⇥ section    z show done    r refresh    ? keys    q quit    07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z show done    r refresh    ? keys    q quit       07:00:00

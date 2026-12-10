@@ -1,0 +1,40 @@
+ BEANS / sample                  ● LIVE
+ ──────────────────────────────────────
+ DOING   NEXT   BLOCK  DRAFT  DONE
+ 2       9      1      1      3
+ ██████████████████████████████████████
+
+ ┌ BEAN ──────────────────────────────┐
+ │ • task  demo-t5e0             todo │
+ │                                    │
+ │ Snapshot tests at 40 and 120       │
+ │ columns                            │
+ │ high · updated 1d ago              │
+ │                                    │
+ │ ↑ in   ◐ m1a0 Milestone 1: read-o… │
+ │                                    │
+ │ ▰▰▰▰▱▱▱▱▱▱▱▱ 2/5                   │
+ │ ────────────────────────────────── │
+ │ Snapshot the board so a layout     │
+ │ change shows up in review.         │
+ │                                    │
+ │ Checklist                          │
+ │                                    │
+ │ ✓ Fixed clock and fixture project  │
+ │ ✓ 40 and 120 column frames         │
+ │ ☐ Detail panel frames              │
+ │   ☐ narrow                         │
+ │ ☐ Re-record with                   │
+ │   TRELLIS_UPDATE_SNAPSHOTS=1       │
+ │                                    │
+ │ sh                                 │
+ │ │ cargo test --test render         │
+ │                                    │
+ │ See the TestBackend docs for       │
+ │ details.                           │
+ │                                    │
+ │                                    │
+ │                                    │
+ │                                    │
+ └──────────────────────── esc closes ┘
+ ↑↓ next bean  ^d ^u scroll

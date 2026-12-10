@@ -54,6 +54,8 @@ pub struct Card {
     pub age: String,
     /// Status label when it is not one of the known ones (shown so nothing hides).
     pub odd_status: Option<String>,
+    /// Checked and total task-list items, when the body has any.
+    pub checklist: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +164,7 @@ impl Board {
                             Status::Other(s) => Some(s.clone()),
                             _ => None,
                         },
+                        checklist: (b.checklist.1 > 0).then_some(b.checklist),
                     })
                     .collect();
                 Section { kind, cards }
@@ -298,6 +301,8 @@ mod tests {
             created_at: 0,
             updated_at: updated,
             etag: String::new(),
+            body: String::new(),
+            checklist: (0, 0),
         }
     }
 

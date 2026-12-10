@@ -12,9 +12,9 @@
 
  ■ UP NEXT ────────────────────────── 9
   ✖ Board flickers on refresh
-    b4d0 · bug · !! · 7h
+    b4d0 · bug · ☑ 2/2 · !! · 7h
   • Snapshot tests at 40 and 120 colu…
-    t5e0 · task · ! · 1d
+    t5e0 · task · ☑ 2/5 · ! · 1d
   • Narrow layout drops the project p…
     t6f0 · task · 5d
   • Odd priority is kept
@@ -37,4 +37,4 @@
  ■ DRAFT ──────────────────────────── 1
   ✦ Usage strip from openusage
     d1l0 · feature · 22h
- ↑↓ select  ⏎ start  z done  ? keys
+ ↑↓ select  ⏎ start  ␣ read  ? keys

@@ -2,8 +2,9 @@
   "beans": [
     {
       "blockedByIds": [],
+      "body": "\n- [x] Reproduce at 120 columns\n- [x] Draw into one buffer",
       "createdAt": "2026-12-05T09:00:00Z",
-      "etag": "37c190feb184ac4b",
+      "etag": "302ed0a448833743",
       "id": "demo-b4d0",
       "parentId": "demo-m1a0",
       "priority": "critical",
@@ -15,6 +16,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-10-10T09:00:00Z",
       "etag": "6d109bcc498a2f20",
       "id": "demo-c4o0",
@@ -28,6 +30,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-10-11T09:00:00Z",
       "etag": "84e8f90ac2a807e8",
       "id": "demo-c5p0",
@@ -41,6 +44,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-10-12T09:00:00Z",
       "etag": "c8b1e8c300084f99",
       "id": "demo-c6q0",
@@ -54,6 +58,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-12-03T09:00:00Z",
       "etag": "4f5e592d6ef3645f",
       "id": "demo-d1l0",
@@ -67,6 +72,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-02T09:00:00Z",
       "etag": "a4ed7e3d721001ee",
       "id": "demo-e2b0",
@@ -80,6 +86,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-10T09:00:00Z",
       "etag": "7e98f2212ff050eb",
       "id": "demo-f3c0",
@@ -95,6 +102,7 @@
       "blockedByIds": [
         "demo-t5e0"
       ],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-20T09:00:00Z",
       "etag": "d190a59590761c11",
       "id": "demo-f9i0",
@@ -108,6 +116,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-01T09:00:00Z",
       "etag": "ab3b2a02920445bc",
       "id": "demo-m1a0",
@@ -123,6 +132,7 @@
       "blockedByIds": [
         "demo-x1k0"
       ],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-22T09:00:00Z",
       "etag": "137a7c1716f01103",
       "id": "demo-t0j0",
@@ -136,8 +146,9 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nSnapshot the board so a layout change shows up in review.\n\n## Checklist\n\n- [x] Fixed clock and fixture project\n- [x] 40 and 120 column frames\n- [ ] Detail panel frames\n  - [ ] narrow\n- [ ] Re-record with `TRELLIS_UPDATE_SNAPSHOTS=1`\n\n```sh\ncargo test --test render\n```\n\nSee [the TestBackend docs](https://docs.rs/ratatui) for **details**.",
       "createdAt": "2026-11-15T09:00:00Z",
-      "etag": "701d5c276109ee4f",
+      "etag": "c60088c06b0f0895",
       "id": "demo-t5e0",
       "parentId": "demo-m1a0",
       "priority": "high",
@@ -149,6 +160,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-16T09:00:00Z",
       "etag": "b6477b0d98bea3a6",
       "id": "demo-t6f0",
@@ -162,6 +174,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-17T09:00:00Z",
       "etag": "78aab54a21725650",
       "id": "demo-t7g0",
@@ -175,6 +188,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-10-01T09:00:00Z",
       "etag": "dfe1c0420f9b4491",
       "id": "demo-t8h0",
@@ -188,6 +202,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-25T09:00:00Z",
       "etag": "4857e9dc9b481120",
       "id": "demo-u2m0",
@@ -201,6 +216,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-11-27T09:00:00Z",
       "etag": "0a03a324864783e2",
       "id": "demo-w3n0",
@@ -214,6 +230,7 @@
     },
     {
       "blockedByIds": [],
+      "body": "\nFixture bean for trellis tests.",
       "createdAt": "2026-10-13T09:00:00Z",
       "etag": "83c2831c6b895616",
       "id": "demo-x1k0",

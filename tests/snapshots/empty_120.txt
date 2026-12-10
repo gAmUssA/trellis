@@ -27,4 +27,4 @@
 
 
 
-  ↑↓ select    ⏎ start/jump    n next waiting    ⇥ section    z show done    r refresh    ? keys    q quit    07:00:00
+  ↑↓ select    ⏎ start/jump    ␣ read    n next waiting    z show done    r refresh    ? keys    q quit       07:00:00

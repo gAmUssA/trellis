@@ -11,9 +11,10 @@ use serde::Deserialize;
 use crate::model::{Bean, Kind, Priority, Status};
 use crate::time::parse_rfc3339;
 
-/// Every field the board reads. Bodies are left out until the detail drawer needs them.
+/// Every field the board reads. Bodies come too: the board reloads only when
+/// `.beans/` changes, and the detail view and checklist counts need them.
 pub const QUERY: &str =
-    "{ beans { id title status type priority tags parentId blockedByIds createdAt updatedAt etag } }";
+    "{ beans { id title status type priority tags parentId blockedByIds createdAt updatedAt etag body } }";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceError {
@@ -76,6 +77,8 @@ struct RawBean {
     created_at: String,
     updated_at: String,
     etag: String,
+    #[serde(default)]
+    body: String,
 }
 
 /// Parse the stdout of `beans graphql --json QUERY`.
@@ -101,6 +104,8 @@ pub fn parse_beans(json: &str) -> Result<Vec<Bean>, SourceError> {
                 id: r.id,
                 title: r.title,
                 etag: r.etag,
+                checklist: crate::markdown::checklist(&r.body),
+                body: r.body,
             })
         })
         .collect()
@@ -241,7 +246,8 @@ mod tests {
 
     const ONE: &str = r#"{"beans":[{"id":"demo-a1b2","title":"Ship it","status":"todo","type":"chore",
         "priority":"high","tags":["x"],"parentId":"demo-p","blockedByIds":["demo-q"],
-        "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z","etag":"abc"}]}"#;
+        "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-02T00:00:00Z","etag":"abc",
+        "body":"- [x] one\n- [ ] two\n"}]}"#;
 
     #[test]
     fn parses_graphql_json_into_beans() {
@@ -254,6 +260,7 @@ mod tests {
         assert_eq!(b.parent_id.as_deref(), Some("demo-p"));
         assert_eq!(b.blocked_by, ["demo-q"]);
         assert_eq!(b.updated_at - b.created_at, 86_400);
+        assert_eq!(b.checklist, (1, 2));
     }
 
     #[test]
