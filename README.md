@@ -249,8 +249,9 @@ Push a tag `vX.Y.Z` matching `Cargo.toml`'s version. The release workflow
 builds macOS and Linux binaries, publishes them with checksums on the GitHub
 release, and writes the Homebrew formula to
 [gAmUssA/homebrew-trellis](https://github.com/gAmUssA/homebrew-trellis)
-(`scripts/formula.sh`). That last step needs the `HOMEBREW_TAP_TOKEN` secret:
-a fine-grained token with Contents read and write on the tap repo only.
+(`scripts/formula.sh`). That last step needs the `HOMEBREW_TAP_DEPLOY_KEY` secret:
+the private half of a write deploy key on the tap repo
+([ADR 0015](docs/adr/0015-push-the-tap-with-a-deploy-key.md)).
 Without it the release still publishes and the job warns that the tap was
 not updated.
 
