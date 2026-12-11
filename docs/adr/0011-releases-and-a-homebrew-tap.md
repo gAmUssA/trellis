@@ -1,6 +1,6 @@
 # 0011 — Releases and a Homebrew tap
 
-- Status: accepted
+- Status: accepted; its tap credential superseded by 0015
 - Date: 2026-12-08
 
 ## Context

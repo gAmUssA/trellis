@@ -104,17 +104,17 @@ jobs:
       group: bump-homebrew-trellis
       cancel-in-progress: false
     steps:
-      # A fine-grained token with Contents read and write on gAmUssA/homebrew-trellis only.
-      - name: Do we have a tap token?
+      # The private half of a write deploy key on gAmUssA/homebrew-trellis only.
+      - name: Do we have a tap key?
         id: token
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          if [ -n "$TAP_TOKEN" ]; then
+          if [ -n "$TAP_KEY" ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No HOMEBREW_TAP_TOKEN secret: the Homebrew formula was NOT updated and still installs the previous release. Add the secret and rerun this job."
+            echo "::warning::No HOMEBREW_TAP_DEPLOY_KEY secret: the Homebrew formula was NOT updated and still installs the previous release. Add the secret and rerun this job."
           fi
       - uses: actions/checkout@v7
         if: steps.token.outputs.present == 'true'
@@ -122,7 +122,7 @@ jobs:
         if: steps.token.outputs.present == 'true'
         with:
           repository: gAmUssA/homebrew-trellis
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           path: tap
       # From the published checksums, so the formula describes the bytes users download.
       - name: Write and push the formula
