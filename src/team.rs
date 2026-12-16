@@ -206,14 +206,14 @@ pub struct CliTeam {
 }
 
 /// Where the team lead usually is, under `home`: a coding-policy checkout,
-/// then its tessl install.
+/// then its ACR install.
 pub const LEAD_PLACES: [&str; 2] = [
     "projects/coding-policy/skills/rex-teamlead/rex-team.sh",
-    ".tessl/plugins/gamussa/coding-policy/skills/rex-teamlead/rex-team.sh",
+    ".codex/skills/acr__gamussa__coding-policy__rex-teamlead/rex-team.sh",
 ];
 
 /// The team lead to run when `TRELLIS_TEAM_BIN` is unset: the first of
-/// [`LEAD_PLACES`] that exists, else the tessl install's path, which then
+/// [`LEAD_PLACES`] that exists, else the ACR install's path, which then
 /// fails as not installed with a message naming it.
 pub fn default_lead(home: &Path) -> PathBuf {
     LEAD_PLACES
@@ -415,7 +415,8 @@ impl TeamLead for CliTeam {
     }
 
     fn board(&self) -> Result<String, TeamError> {
-        self.run_within(&["board"], QUICK_CALL)
+        // This background read may also build the Rust helper on a cold start.
+        self.run_within(&["board"], Duration::from_secs(9))
     }
 }
 
@@ -741,7 +742,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_lead_prefers_a_checkout_then_the_tessl_install() {
+    fn the_default_lead_prefers_a_checkout_then_the_acr_install() {
         let home = std::env::temp_dir().join(format!("trellis-lead-home-{}", std::process::id()));
         let place = |i: usize| home.join(LEAD_PLACES[i]);
         assert_eq!(default_lead(&home), place(1), "neither exists");
@@ -751,10 +752,10 @@ mod tests {
         }
         let both = default_lead(&home);
         std::fs::remove_file(place(0)).unwrap();
-        let tessl_only = default_lead(&home);
+        let acr_only = default_lead(&home);
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(both, place(0));
-        assert_eq!(tessl_only, place(1));
+        assert_eq!(acr_only, place(1));
     }
 
     #[test]
