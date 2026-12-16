@@ -142,6 +142,7 @@ pub struct App {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Detail {
     pub open: bool,
+    pub rounds: bool,
     /// The bean `scroll` belongs to; another bean starts at the top.
     pub bean: Option<String>,
     pub scroll: usize,
@@ -285,14 +286,27 @@ impl App {
         }
     }
 
+    pub fn round(&self, bean: &str) -> Option<&crate::rounds::Round> {
+        self.usage.as_ref()?.rounds.get(bean)
+    }
+
     /// Rebuild the board from the kept beans and the agents' current status.
     pub fn rebuild(&mut self, now: i64) {
-        let needs: HashSet<String> = self
+        let mut needs: HashSet<String> = self
             .agents
             .iter()
             .filter(|(_, a)| a.needs_you())
             .map(|(bean, _)| bean.clone())
             .collect();
+        if let Some(snapshot) = &self.usage {
+            needs.extend(
+                snapshot
+                    .rounds
+                    .iter()
+                    .filter(|(_, r)| r.needs_you)
+                    .map(|(b, _)| b.clone()),
+            );
+        }
         self.board = Board::build(&self.beans, self.prefix.as_deref(), now, &needs);
         self.selection.reconcile(&self.board);
         if self.selection.selected.is_none() {
@@ -582,6 +596,25 @@ impl App {
         }
         let half = (self.page / 2).max(1);
         let armed = self.close_armed.take();
+        if key.code == KeyCode::Char('R') && self.load == Load::Ready {
+            self.detail.rounds = !self.detail.rounds;
+            self.detail.scroll = 0;
+            self.detail.bean = None;
+            return None;
+        }
+        if self.detail.rounds {
+            let page = self.detail.page.max(1) as isize;
+            match key.code {
+                KeyCode::Char('q') => return Some(Command::Quit),
+                KeyCode::Esc | KeyCode::Char(' ' | 'o') => self.detail.rounds = false,
+                KeyCode::Up | KeyCode::Char('k') => self.detail.scroll_by(-1),
+                KeyCode::Down | KeyCode::Char('j') => self.detail.scroll_by(1),
+                KeyCode::PageDown | KeyCode::Char('d') => self.detail.scroll_by(page),
+                KeyCode::PageUp | KeyCode::Char('u') => self.detail.scroll_by(-page),
+                _ => {}
+            }
+            return None;
+        }
         if self.detail.open {
             let dhalf = (self.detail.page / 2).max(1) as isize;
             let dpage = self.detail.page.max(1) as isize;
@@ -686,6 +719,14 @@ impl App {
     /// A click on a count tile filters the board to that section (again
     /// clears it); the wheel moves the selection.
     pub fn on_mouse(&mut self, ev: MouseEvent) -> Option<Command> {
+        if self.detail.rounds {
+            match ev.kind {
+                MouseEventKind::ScrollDown => self.detail.scroll_by(3),
+                MouseEventKind::ScrollUp => self.detail.scroll_by(-3),
+                _ => {}
+            }
+            return None;
+        }
         match ev.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 if self.show_help {

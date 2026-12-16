@@ -277,6 +277,7 @@ pub fn render(frame: &mut Frame, app: &mut App, now: i64) {
             ))],
         ),
         Load::Failed(err) => error_box(frame, body, &err.to_string(), &t),
+        Load::Ready if app.detail.rounds => rounds_panel(frame, body, app, now),
         Load::Ready if app.board.is_empty() => centered_note(
             frame,
             body,
@@ -503,6 +504,12 @@ fn usage_strip(app: &App, usage: &crate::usage::Usage, wide: bool, w: usize, now
 
 fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
     let t = &app.theme;
+    if app.detail.rounds {
+        return Line::from(Span::styled(
+            truncate("↑↓ scroll   R / esc back   q quit", w),
+            t.dimmed(),
+        ));
+    }
     if let Some(bean) = &app.close_armed {
         let short = crate::board::short_id(bean, app.prefix.as_deref());
         let what = if app.retro_needed.contains(bean) {
@@ -557,6 +564,14 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
             ("esc", "close"),
             ("⏎", "start/jump"),
             ("?", "keys"),
+        ],
+        (Load::Ready, _) if app.usage.as_ref().is_some_and(|u| !u.rounds.is_empty()) => &[
+            ("R", "rounds"),
+            ("␣", "read"),
+            ("n", "waiting"),
+            ("⏎", "start/jump"),
+            ("?", "keys"),
+            ("q", "quit"),
         ],
         (Load::Ready, true) => &[
             ("↑↓", "select"),
@@ -686,6 +701,7 @@ fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
         ("Enter", "start agent or jump to it"),
         ("Space o", "read / close the bean"),
         ("^d ^u", "scroll the open bean"),
+        ("R", "recorded Rex rounds"),
         ("t", "tree by parent / by status"),
         ("f", "only this branch / all"),
         ("p", "go to the parent bean"),
@@ -826,7 +842,7 @@ fn narrow_section(t: &Theme, kind: SectionKind, count: usize, show_done: bool, w
 }
 
 fn narrow_card(
-    t: &Theme,
+    app: &App,
     card: &Card,
     kind: SectionKind,
     selected: bool,
@@ -834,6 +850,7 @@ fn narrow_card(
     agent: Option<&Agent>,
     now: i64,
 ) -> [Line<'static>; 2] {
+    let t = &app.theme;
     let dim = card.priority == Priority::Deferred;
     let l1 = vec![
         bar_span(t, selected),
@@ -859,7 +876,11 @@ fn narrow_card(
             waiting_style(t, status),
         ));
     } else {
-        meta.push(Span::styled(card.kind.label().to_string(), t.dimmed()));
+        if let Some(round) = app.round(&card.id) {
+            meta.push(Span::styled(round.summary(), round_style(t, round)));
+        } else {
+            meta.push(Span::styled(card.kind.label().to_string(), t.dimmed()));
+        }
         if let Some((d, n)) = card.checklist {
             meta.push(sep());
             meta.push(Span::styled(check_text(d, n), checklist_style(t, d, n)));
@@ -989,6 +1010,10 @@ fn narrow_tree_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
             Span::raw("  "),
             Span::styled(card.short_id.clone(), t.dimmed()),
         ];
+        if let Some(round) = app.round(&card.id) {
+            meta.push(sep());
+            meta.push(Span::styled(round.summary(), round_style(t, round)));
+        }
         if let Some((text, style)) = rollup(t, r) {
             meta.push(sep());
             meta.push(Span::styled(text, style));
@@ -1054,7 +1079,15 @@ fn narrow_rows(app: &App, w: usize, now: i64) -> Vec<Row> {
         }
         for card in &section.cards {
             let sel = selected == Some(card.id.as_str());
-            for line in narrow_card(t, card, section.kind, sel, w, card_agent(app, &card.id, &starting), now) {
+            for line in narrow_card(
+                app,
+                card,
+                section.kind,
+                sel,
+                w,
+                card_agent(app, &card.id, &starting),
+                now,
+            ) {
                 rows.push(Row {
                     line,
                     card: Some(card.id.clone()),
@@ -1169,6 +1202,7 @@ fn wide_section(t: &Theme, kind: SectionKind, count: usize, show_done: bool, w: 
 
 /// Everything one wide row needs besides the card itself.
 struct RowCtx<'a> {
+    app: &'a App,
     t: &'a Theme,
     c: &'a Cols,
     w: usize,
@@ -1212,7 +1246,20 @@ fn wide_card(
             spans.push(Span::styled(fit(&card.title, title_w - ask_w), title_style));
             spans.push(Span::styled(fit(&ask, ask_w), waiting_style(t, status)));
         }
-        None => spans.push(Span::styled(fit(&card.title, title_w), title_style)),
+        None => {
+            if let Some(round) = x.app.round(&card.id).filter(|_| title_w >= 16) {
+                let full = round.summary();
+                let tag = if full.width() + 8 <= title_w {
+                    full
+                } else {
+                    round.stage.clone()
+                };
+                let n = (tag.width() + 1).min(title_w.saturating_sub(5));
+                spans.push(Span::styled(format!("{} ", fit(&tag, n - 1)), round_style(t, round)));
+                title_w -= n;
+            }
+            spans.push(Span::styled(fit(&card.title, title_w), title_style));
+        }
     }
     spans.push(Span::raw("  "));
     if c.check > 0 {
@@ -1271,7 +1318,13 @@ fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
         height: inner.height - 1,
         ..inner
     };
-    let ctx = RowCtx { t: &t, c: &c, w, now };
+    let ctx = RowCtx {
+        app,
+        t: &t,
+        c: &c,
+        w,
+        now,
+    };
 
     let selected = app.selection.selected.clone();
     let starting = Agent::default();
@@ -1511,6 +1564,10 @@ fn related(t: &Theme, lead: &str, b: Option<&Bean>, id: &str, prefix: Option<&st
     ])
 }
 
+fn round_style(t: &Theme, r: &crate::rounds::Round) -> Style {
+    t.strong().fg(if r.needs_you { t.warn } else { t.accent })
+}
+
 /// Children shown in the detail before `+N more`.
 const CHILDREN_SHOWN: usize = 12;
 
@@ -1546,6 +1603,9 @@ pub fn detail_lines(app: &App, bean: &Bean, w: usize, now: i64) -> Vec<Line<'sta
         meta.push(Span::styled(format!(" · {}", tags.join(" ")), t.dimmed()));
     }
     lines.push(Line::from(meta));
+    if let Some(round) = app.round(&bean.id) {
+        round_lines(&mut lines, t, "REX", round, w, now);
+    }
     let mut links = vec![];
     if let Some(p) = &bean.parent_id {
         links.push(related(t, "↑ in   ", find(p), p, prefix, w));
@@ -1602,6 +1662,49 @@ pub fn detail_lines(app: &App, bean: &Bean, w: usize, now: i64) -> Vec<Line<'sta
     lines
 }
 
+fn round_lines(lines: &mut Vec<Line<'static>>, t: &Theme, id: &str, round: &crate::rounds::Round, w: usize, now: i64) {
+    lines.push(Line::default());
+    let age = round
+        .at
+        .map_or(String::new(), |at| format!(" · {} ago", format_age(at, now)));
+    let heading = format!("{id}  {}{age}", round.summary());
+    lines.extend(crate::markdown::wrap_plain(&heading, round_style(t, round), w));
+    for item in &round.detail {
+        lines.extend(crate::markdown::wrap_plain(item, t.plain(), w));
+    }
+}
+
+fn rounds_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
+    let t = app.theme;
+    let block = panel("REX ROUNDS · RECORDED", &t).border_style(Style::new().fg(t.accent));
+    let inner = block.inner(area);
+    let mut rows: Vec<_> = app.usage.iter().flat_map(|u| u.rounds.iter()).collect();
+    rows.sort_by_key(|(id, r)| (!r.needs_you, std::cmp::Reverse(r.at), *id));
+    let mut lines = Vec::new();
+    if rows.len() > 1 {
+        let w = inner.width as usize;
+        let id_width = rows.iter().map(|(id, _)| id.len()).max().unwrap_or(0).min(w / 3);
+        for (id, r) in &rows {
+            let summary = truncate(&r.summary(), w.saturating_sub(id_width + 2));
+            lines.push(Line::from(vec![
+                Span::styled(fit(id, id_width), t.plain()),
+                Span::raw("  "),
+                Span::styled(summary, round_style(&t, r)),
+            ]));
+        }
+    }
+    for (id, r) in rows {
+        round_lines(&mut lines, &t, id, r, inner.width as usize, now);
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "No rounds reported for this project.",
+            t.dimmed(),
+        )));
+    }
+    scroll_panel(frame, area, app, block, lines);
+}
+
 /// The selected bean, read in full, scrolled with ^d ^u.
 fn detail_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     let t = app.theme;
@@ -1614,11 +1717,17 @@ fn detail_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     let block = panel("BEAN", &t).border_style(Style::new().fg(t.accent));
     let inner = block.inner(area);
     let lines = detail_lines(app, bean, inner.width as usize, now);
-    let h = inner.height as usize;
     if app.detail.bean.as_deref() != Some(id.as_str()) {
         app.detail.bean = Some(id);
         app.detail.scroll = 0;
     }
+    scroll_panel(frame, area, app, block, lines);
+}
+
+fn scroll_panel(frame: &mut Frame, area: Rect, app: &mut App, block: Block<'_>, lines: Vec<Line<'static>>) {
+    let t = app.theme;
+    let inner = block.inner(area);
+    let h = inner.height as usize;
     let max = lines.len().saturating_sub(h);
     app.detail.scroll = app.detail.scroll.min(max);
     app.detail.page = h;

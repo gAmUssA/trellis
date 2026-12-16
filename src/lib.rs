@@ -7,6 +7,7 @@ pub mod dispatch;
 pub mod markdown;
 pub mod model;
 pub mod rex;
+pub mod rounds;
 pub mod source;
 pub mod status;
 pub mod team;

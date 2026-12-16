@@ -62,6 +62,7 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `Ctrl-u` / `Ctrl-d`, `PgUp` / `PgDn` | half / full page |
 | `Tab` / `Shift-Tab` | next / previous section |
 | `Enter` | start agent work for the bean; again: jump to it |
+| `R` | see recorded Rex rounds for this project, including tasks without a bean. Use ↑↓ to scroll and Esc to return |
 | `Space` / `o`, click a card | read the bean: its body as rendered Markdown, with parent, blockers, children and a checklist bar; again (or `Esc`) closes |
 | `Ctrl-d` / `Ctrl-u`, `PgDn` / `PgUp`, wheel over it | scroll the open bean; `↑` `↓` move to the next bean |
 | `n` | select the next bean whose agent needs you and focus it |
@@ -115,7 +116,8 @@ runs `down`.
 
 | Variable | Default |
 |---|---|
-| `TRELLIS_TEAM_BIN` | coding-policy's `skills/rex-teamlead/rex-team.sh`, from `~/projects/coding-policy` or else its tessl install in `~/.tessl/plugins/gamussa/coding-policy` |
+| `TRELLIS_TEAM_BIN` | coding-policy's `skills/rex-teamlead/rex-team.sh`, from `~/projects/coding-policy` or a Codex ACR installation in `~/.codex/skills/acr__gamussa__coding-policy__rex-teamlead` |
+| `TRELLIS_ROUND_HOME` | Additional read-only board. Defaults to `REX_TEAM_HOME` or `~/.rex-team`. Set to an empty string to disable it. |
 | `TRELLIS_TEAM_HOME` | `~/.local/state/trellis/rex-team` (trellis's own team state, never a lead's) |
 | `TRELLIS_TEAM_AGENT` | `claude` |
 | `TRELLIS_TEAM_SAFE` | unset: trellis passes `--safe`, so the agent asks before edits and commands and trellis shows each question as NEEDS YOU. `0` starts workers allow-all, with no prompts |
@@ -140,17 +142,32 @@ If the worker stops at a startup dialog (trusting the worktree), the card
 moves to NEEDS YOU. Answer the dialog in its tab, then press Enter on the card
 again and trellis sends the brief.
 
+### Rex rounds
+
+Press **R** to see the most recent recorded activity for each round, with
+requests for attention first. The list includes rounds started outside Trellis.
+A task named after a bean or `tr-<bean-id>` also appears on that bean's card.
+Press **Space** for its branch, workers, check timings, verdicts, repairs used,
+decisions and PR status where reported. **n** selects the next waiting bean
+and opens its details when it has no agent tab.
+
+These are snapshots. A worker assignment does not prove the process is
+running. Only the lead can report decisions and releases. The board never
+calls a model or grants approval. When the board is unavailable, the next
+refresh drops its detail and the ordinary Beans view keeps working.
+
 ### Usage strip
 
 The line under the header shows each agent subscription's most used limit,
 such as `claude █····· 19% wk`. A figure that is stale, expired or missing
-shows as `?`, never as free capacity. trellis re-reads it every minute;
+shows as `?`, never as free capacity. Trellis polls the board every ten
+seconds or usage alone every minute in demo mode.
 `openusage` itself never refreshes or signs in.
 
-With `--team` the figures come from the team lead's `rex-team.sh board`
+By default the figures come from the team lead's `rex-team.sh board`
 (coding-policy 2.5.0 or later), one per agent kind, such as `agy ? stale`. If
 the lead has no board, trellis reads `openusage` itself and says so in
-EVENTS. Without `--team` it always reads `openusage` (ADR 0008, ADR 0010).
+EVENTS. In `--demo` it always reads `openusage` (ADR 0008, ADR 0010).
 
 ## Open trellis from Rex
 

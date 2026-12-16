@@ -24,8 +24,9 @@ there and in its parents, as beans does.
 Enter on a bean starts an agent team through the Rex team lead, in any
 project inside a git repository; Enter again jumps to it. Settings:
   TRELLIS_TEAM_BIN    team lead CLI (default: coding-policy's rex-team.sh, from
-                      ~/projects/coding-policy or its tessl install)
+                      ~/projects/coding-policy or its Codex ACR install)
   TRELLIS_TEAM_HOME   its state home (default ~/.local/state/trellis/rex-team)
+  TRELLIS_ROUND_HOME  read-only lead board (default ~/.rex-team, empty disables)
   TRELLIS_TEAM_SAFE   0 starts workers allow-all, with no approval prompts
                       (default: they keep their prompts, shown as NEEDS YOU)
   TRELLIS_TEAM_AGENT  the developer's agent (default claude)
@@ -86,19 +87,28 @@ fn set_mouse(on: bool) {
     }
 }
 
-/// Team settings from the environment, for `--team`.
+fn team_home() -> PathBuf {
+    std::env::var_os("TRELLIS_TEAM_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/state/trellis/rex-team"))
+}
+
+fn team_client(state: PathBuf) -> CliTeam {
+    CliTeam {
+        bin: std::env::var_os("TRELLIS_TEAM_BIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| team::default_lead(&home())),
+        home: state,
+        openusage: std::env::var_os("TRELLIS_OPENUSAGE_BIN").map(PathBuf::from),
+        safe: team::safe_setting(std::env::var("TRELLIS_TEAM_SAFE").ok().as_deref()),
+    }
+}
+
 fn team_cfg() -> TeamCfg {
-    let env_path = |name: &str, default: PathBuf| std::env::var_os(name).map(PathBuf::from).unwrap_or(default);
-    let bin = env_path("TRELLIS_TEAM_BIN", team::default_lead(&home()));
-    let state = env_path("TRELLIS_TEAM_HOME", home().join(".local/state/trellis/rex-team"));
+    let state = team_home();
     let agent = std::env::var("TRELLIS_TEAM_AGENT").unwrap_or_else(|_| "claude".into());
     TeamCfg {
-        lead: Arc::new(CliTeam {
-            bin,
-            home: state.clone(),
-            openusage: std::env::var_os("TRELLIS_OPENUSAGE_BIN").map(PathBuf::from),
-            safe: team::safe_setting(std::env::var("TRELLIS_TEAM_SAFE").ok().as_deref()),
-        }),
+        lead: Arc::new(team_client(state.clone())),
         agent,
         brief_dir: state.join("briefs"),
     }
@@ -198,15 +208,39 @@ fn run(
     // Usage is read off the UI loop: a lead or openusage that hangs must not
     // freeze the screen.
     let mut usage_reads = trellis::usage::Poller::default();
+    let other_home = std::env::var_os("TRELLIS_ROUND_HOME")
+        .or_else(|| std::env::var_os("REX_TEAM_HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".rex-team"));
+    let other =
+        (other_home != team_home() && !other_home.as_os_str().is_empty()).then(|| Arc::new(team_client(other_home)));
+    let interval = if team.is_some() {
+        Duration::from_secs(10)
+    } else {
+        USAGE_EVERY
+    };
     loop {
         let now = now_epoch();
-        if last_usage.is_none_or(|t| t.elapsed() >= USAGE_EVERY) {
+        if last_usage.is_none_or(|t| t.elapsed() >= interval) {
             let bin = usage_bin.clone();
             let started = match &team {
                 Some(cfg) => {
                     let lead = cfg.lead.clone();
+                    let root = source
+                        .as_ref()
+                        .map(|s| s.project.root.clone())
+                        .unwrap_or_else(|| dir.to_path_buf());
+                    let other = other.clone();
                     usage_reads.start(Instant::now(), move || {
-                        trellis::usage::read_via_lead(lead.as_ref(), &bin)
+                        trellis::usage::read_project(
+                            lead.as_ref(),
+                            other
+                                .as_deref()
+                                .filter(|c| c.home.is_dir())
+                                .map(|c| c as &dyn team::TeamLead),
+                            &root,
+                            &bin,
+                        )
                     })
                 }
                 None => usage_reads.start(Instant::now(), move || trellis::usage::read(&bin)),
@@ -237,6 +271,7 @@ fn run(
                 }
             }
             app.usage = Some(usage);
+            app.rebuild(now);
         }
         if intro.is_none() && app.load == Load::Ready {
             intro = Some(Instant::now());
@@ -375,6 +410,17 @@ fn run(
                     let target = app.next_needs_you();
                     let agent = target.and_then(|block| app.agents.values().find(|a| a.block_id == block).cloned());
                     match (&dispatch, agent) {
+                        (_, None)
+                            if app
+                                .selection
+                                .selected
+                                .as_ref()
+                                .and_then(|id| app.round(id))
+                                .is_some_and(|r| r.needs_you) =>
+                        {
+                            app.detail.open = true;
+                            app.detail.scroll = 0;
+                        }
                         (Some(d), Some(agent)) => {
                             let bean = app.selection.selected.clone().unwrap_or_default();
                             let outcome = d.jump(&agent);

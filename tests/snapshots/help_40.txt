@@ -15,6 +15,7 @@
 │ Enter     start agent or jump to it  │
 │ Space o   read / close the bean      │
 │ ^d ^u     scroll the open bean       │
+│ R         recorded Rex rounds        │
 │ t         tree by parent / by status │
 │ f         only this branch / all     │
 │ p         go to the parent bean      │
@@ -28,7 +29,6 @@
 │ r         reload now                 │
 │ q         quit                       │
 └ any key closes ──────────────────────┘
-    t8h0 · task · 9w
 
  ■ BLOCKED ────────────────────────── 1
   ✦ Enter dispatches agent work

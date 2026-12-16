@@ -54,6 +54,7 @@ pub struct Usage {
     /// Why usage is unknown altogether (no openusage, nothing fetched yet).
     pub error: Option<String>,
     pub source: Source,
+    pub rounds: crate::rounds::Rounds,
 }
 
 /// Where a reading came from.
@@ -229,16 +230,54 @@ pub fn parse_board(json: &str) -> Result<Vec<Provider>, String> {
 /// Read usage from the team lead's board, falling back to `openusage` when
 /// the lead has no board or it fails.
 pub fn read_via_lead(lead: &dyn crate::team::TeamLead, openusage_bin: &str) -> Usage {
-    let parsed = lead
-        .board()
-        .map_err(|e| e.code().to_string())
-        .and_then(|j| parse_board(&j));
+    from_board(lead.board(), openusage_bin, None, false)
+}
+
+/// Keep access to the independent lead home read-only. A board call also supplies
+/// the usage strip. Only read two homes when both have tasks to show.
+pub fn read_project(
+    lead: &dyn crate::team::TeamLead,
+    other: Option<&dyn crate::team::TeamLead>,
+    path: &std::path::Path,
+    bin: &str,
+) -> Usage {
+    let Some(root) = crate::rounds::checkout(path) else {
+        return read_via_lead(lead, bin);
+    };
+    if let Some(other) = other
+        && lead.tasks().is_empty()
+    {
+        return from_board(other.board(), bin, Some(&root), true);
+    }
+    let mut snapshot = from_board(lead.board(), bin, Some(&root), false);
+    if let Some(other) = other
+        && let Ok(json) = other.board()
+    {
+        for (id, round) in crate::rounds::parse(&json, &root, true) {
+            snapshot.rounds.entry(id).or_insert(round);
+        }
+    }
+    snapshot
+}
+
+fn from_board(
+    board: Result<String, crate::team::TeamError>,
+    openusage_bin: &str,
+    root: Option<&std::path::Path>,
+    external: bool,
+) -> Usage {
+    let rounds = match (board.as_ref(), root) {
+        (Ok(json), Some(root)) => crate::rounds::parse(json, root, external),
+        _ => Default::default(),
+    };
+    let parsed = board.map_err(|e| e.code().to_string()).and_then(|j| parse_board(&j));
     let why = match parsed {
         Ok(providers) => {
             return Usage {
                 providers,
                 error: None,
                 source: Source::Lead,
+                rounds,
             };
         }
         // No lead installed is the plain openusage case, not a lead failure.
@@ -247,6 +286,7 @@ pub fn read_via_lead(lead: &dyn crate::team::TeamLead, openusage_bin: &str) -> U
     };
     Usage {
         source: Source::OpenusageAfterLead(why),
+        rounds,
         ..read(openusage_bin)
     }
 }
@@ -260,6 +300,7 @@ pub fn read(bin: &str) -> Usage {
                 providers: vec![],
                 error: Some("openusage not found".into()),
                 source: Source::Openusage,
+                rounds: Default::default(),
             };
         }
         Err(e) => {
@@ -267,6 +308,7 @@ pub fn read(bin: &str) -> Usage {
                 providers: vec![],
                 error: Some(format!("openusage: {e}")),
                 source: Source::Openusage,
+                rounds: Default::default(),
             };
         }
     };
@@ -276,22 +318,26 @@ pub fn read(bin: &str) -> Usage {
                 providers,
                 error: None,
                 source: Source::Openusage,
+                rounds: Default::default(),
             },
             Err(e) => Usage {
                 providers: vec![],
                 error: Some(e),
                 source: Source::Openusage,
+                rounds: Default::default(),
             },
         },
         Some(4) => Usage {
             providers: vec![],
             error: Some("openusage has fetched nothing yet".into()),
             source: Source::Openusage,
+            rounds: Default::default(),
         },
         code => Usage {
             providers: vec![],
             error: Some(format!("openusage exited {code:?}")),
             source: Source::Openusage,
+            rounds: Default::default(),
         },
     }
 }
@@ -339,6 +385,7 @@ impl Poller {
                     providers: vec![],
                     error: Some("usage read stopped without an answer".into()),
                     source: Source::Unanswered,
+                    rounds: Default::default(),
                 })
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -349,6 +396,7 @@ impl Poller {
                         providers: vec![],
                         error: Some(format!("usage read took over {} s", deadline.as_secs())),
                         source: Source::Unanswered,
+                        rounds: Default::default(),
                     });
                 }
                 None
@@ -549,6 +597,23 @@ mod tests {
                 }),
             }
         }
+    }
+
+    #[test]
+    fn a_read_only_lead_round_arrives_with_the_same_usage_poll() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(main) = crate::rounds::checkout(root) else {
+            return;
+        };
+        let json = serde_json::json!({"schema_version":1, "usage":{}, "projects":[{"repo":main,
+            "tasks":[{"task":"fix45","stage":"needs-human"}]}]});
+        let other = BoardLead(Some(json.to_string()));
+        let result = read_project(&BoardLead(None), Some(&other), root, "/nonexistent/openusage");
+        assert_eq!(result.source, Source::Lead);
+        assert!(result.rounds["fix45"].needs_you);
+        assert!(result.rounds["fix45"].detail[0].contains("read only"));
+        let failed = read_project(&BoardLead(None), None, root, "/nonexistent/openusage");
+        assert!(failed.rounds.is_empty());
     }
 
     #[test]

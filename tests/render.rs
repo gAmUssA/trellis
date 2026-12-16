@@ -347,6 +347,7 @@ fn usage_strip_shows_known_figures_and_marks_stale_ones_unknown() {
     app.usage = Some(trellis::usage::Usage {
         providers: trellis::usage::parse(&json).unwrap(),
         error: None,
+        rounds: Default::default(),
         source: trellis::usage::Source::Openusage,
     });
     both("usage", &mut app);
@@ -366,6 +367,7 @@ fn usage_strip_shows_the_lead_s_readings_and_why_one_is_unknown() {
     app.usage = Some(trellis::usage::Usage {
         providers: trellis::usage::parse_board(&json).unwrap(),
         error: None,
+        rounds: Default::default(),
         source: trellis::usage::Source::Lead,
     });
     let (_, strip) = row_with(&render_text(&mut app, 130, 30), "USAGE");
@@ -639,4 +641,68 @@ fn p_goes_to_the_parent_and_selecting_outside_a_focus_leaves_it() {
     assert!(row.contains("◇ Agent dispatch") && row.contains("▾ 0/2"), "{row}");
     assert!(app.select_bean("demo-t5e0"));
     assert_eq!(app.selection.focus, None, "a bean outside the focus clears it");
+}
+
+fn with_round() -> App {
+    let mut app = loaded();
+    let board = serde_json::json!({"schema_version":1,"projects":[{"repo":"/repo","tasks":[
+        {"task":"tr-demo-f3c0","stage":"review","check":"pass","review":"reject",
+        "round":{"version":1,"candidate":"f1122caa455","branch":"team/demo-dev","repairs":1,"allowance":2,
+        "workers":[{"role":"dev","agent":"codex","model":"local","assignments":2}],
+        "observations":[{"kind":"release","result":"pending","pr":7},{"kind":"jev","result":"approval"},{"kind":"liquid","result":"distinct"}],
+        "checks":[{"tool":"cargo","verdict":"pass","seconds":2.1}],
+        "history":[{"role":"review","candidate":"f1122caa455","verdict":"reject"}]}},
+        {"task":"fix45","stage":"needs-human","round":{"version":1,"attention":["fix_exhausted"]}}
+    ]}]});
+    app.usage = Some(trellis::usage::Usage {
+        rounds: trellis::rounds::parse(&board.to_string(), std::path::Path::new("/repo"), true),
+        ..Default::default()
+    });
+    app.rebuild(NOW);
+    app
+}
+
+#[test]
+fn round_attention_lifts_the_bean_and_keeps_evidence_in_reach() {
+    let mut app = with_round();
+    assert_eq!(app.board.counts.needs_you, 1);
+    assert_eq!(app.next_needs_you(), None);
+    assert_eq!(app.selection.selected.as_deref(), Some("demo-f3c0"));
+    let narrow = render_text(&mut app, 40, 30);
+    assert!(narrow.contains("image approval · 1/2 fixes"), "{narrow}");
+    let wide = render_text(&mut app, 120, 30);
+    assert!(wide.contains("image approval"), "{wide}");
+    press(&mut app, KeyCode::Char(' '));
+    let text = render_text(&mut app, 120, 42);
+    for token in [
+        "team/demo-dev",
+        "f1122caa",
+        "dev · codex · local",
+        "cargo pass 2.1s",
+        "review reject",
+        "PR #7",
+        "liquid · distinct",
+    ] {
+        assert!(text.contains(token), "missing {token}\n{text}");
+    }
+    app.usage = None;
+    app.rebuild(NOW);
+    assert_eq!(app.board.counts.needs_you, 0);
+}
+
+#[test]
+fn rounds_view_handles_unlinked_tasks_and_cannot_dispatch() {
+    let mut app = with_round();
+    let selection = app.selection.selected.clone();
+    press(&mut app, KeyCode::Char('R'));
+    for width in [40, 120] {
+        let text = render_text(&mut app, width, 40);
+        assert!(text.contains("fix45") && text.contains("fix_exhausted"), "{text}");
+    }
+    for key in [KeyCode::Enter, KeyCode::Char('X'), KeyCode::Char('X'), KeyCode::Down] {
+        assert_eq!(app.on_key(KeyEvent::new(key, KeyModifiers::NONE)), None);
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.detail.rounds);
+    assert_eq!(app.selection.selected, selection);
 }
