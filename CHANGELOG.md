@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `trellis rex-snippet` prints the `init.lua` lines that load trellis in Rex, with the paths of the installed copy.
+
 ## 0.4.0 — 2026-12-24
 
 ### Added

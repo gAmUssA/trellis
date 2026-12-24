@@ -8,6 +8,8 @@ use std::path::PathBuf;
 pub enum Cli {
     Help,
     Version,
+    /// Print the init.lua lines that load trellis in Rex.
+    RexSnippet,
     Run(RunArgs),
 }
 
@@ -26,7 +28,15 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut team = false;
     let mut select = None;
     let mut dir = None;
-    let mut args = args.into_iter();
+    let mut args = args.into_iter().peekable();
+    // Only as the first word; ./rex-snippet still names a directory.
+    if args.next_if(|arg| arg == "rex-snippet").is_some() {
+        return match args.next().as_deref() {
+            None => Ok(Cli::RexSnippet),
+            Some("-h" | "--help") => Ok(Cli::Help),
+            Some(extra) => Err(format!("trellis rex-snippet takes no arguments, got {extra}.")),
+        };
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Cli::Help),
@@ -86,6 +96,15 @@ mod tests {
         );
         assert_eq!(run(&["-V"]), Ok(Cli::Version));
         assert_eq!(run(&["x", "--help"]), Ok(Cli::Help));
+    }
+
+    #[test]
+    fn rex_snippet_is_a_command_only_as_the_first_word() {
+        assert_eq!(run(&["rex-snippet"]), Ok(Cli::RexSnippet));
+        assert_eq!(run(&["rex-snippet", "--help"]), Ok(Cli::Help));
+        assert_eq!(run(&["./rex-snippet"]), Ok(args(false, None, "./rex-snippet")));
+        assert_eq!(run(&["--demo", "rex-snippet"]), Ok(args(true, None, "rex-snippet")));
+        assert!(run(&["rex-snippet", "x"]).unwrap_err().contains("takes no arguments"));
     }
 
     #[test]

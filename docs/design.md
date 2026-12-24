@@ -248,5 +248,5 @@ rex-team-backed implementation), `status` (OSC 7501 records per block) and
 
 Rex glue: `rex/trellis.lua` adds the `trellis_board` and `trellis_team` palette
 actions, which open trellis in a split for the focused terminal's directory.
-The operator loads it from `init.lua` by hand (README); trellis never edits
-Rex configuration.
+The operator loads it from `init.lua` by hand with the lines `trellis
+rex-snippet` prints; trellis never edits Rex configuration.
