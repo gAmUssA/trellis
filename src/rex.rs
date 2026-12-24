@@ -332,8 +332,11 @@ pub struct EventStream {
 impl EventStream {
     pub fn spawn(argv: &[String]) -> std::io::Result<Self> {
         use std::io::BufRead;
-        let mut child = Command::new(&argv[0])
-            .args(&argv[1..])
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no event command to run"))?;
+        let mut child = Command::new(program)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -390,6 +393,12 @@ mod tests {
             parse_run(r#"{"window_id":"w","block_ids":[]}"#),
             Err(RexError::BadOutput { .. })
         ));
+    }
+
+    #[test]
+    fn an_empty_event_command_is_an_error() {
+        let err = EventStream::spawn(&[]).err().expect("nothing to run");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     }
 
     #[test]
