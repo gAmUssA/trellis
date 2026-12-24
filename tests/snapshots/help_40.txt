@@ -25,7 +25,7 @@
 │ 0  Esc    all sections               │
 │ click     a tile: only its section   │
 │ click     a card: read it            │
-│ X X       close the bean's agent     │
+│ X X       close agent / cancel start │
 │ r         reload now                 │
 │ q         quit                       │
 └ any key closes ──────────────────────┘

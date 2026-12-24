@@ -30,6 +30,8 @@ pub enum Command {
     NextNeedsYou,
     /// `X` twice on a card with an agent: close it (a team's `down`).
     Close,
+    /// `X` twice on a card whose team is still starting: stop the start.
+    CancelStart,
 }
 
 /// A team starting in the background.
@@ -38,6 +40,8 @@ pub struct Launching {
     pub bean: String,
     pub task: String,
     pub since: i64,
+    /// The user cancelled it; what it created is closed once the lead stops.
+    pub cancelling: bool,
 }
 
 /// How long a footer notice stays up, in seconds.
@@ -492,10 +496,11 @@ impl App {
                     bean: bean_id.to_string(),
                     task,
                     since: now,
+                    cancelling: false,
                 });
                 self.log(now, Mark::Started, bean_id, "starting a team");
                 self.notify(
-                    format!("Starting a team for {short}… (the agent takes up to 2 min)"),
+                    format!("Starting a team for {short}… (up to 2 min · X X cancels)"),
                     Tone::Info,
                     now,
                 );
@@ -503,6 +508,32 @@ impl App {
             Outcome::Refused(why) => self.notify(why, Tone::Warn, now),
             Outcome::Failed(why) => self.notify(format!("Could not start or reach the agent: {why}"), Tone::Bad, now),
         }
+    }
+
+    /// The agent `X X` closes on a card: its live one, else a team that never
+    /// got as far as showing its worker.
+    pub fn closable(&self, bean_id: &str) -> Option<Agent> {
+        self.agents.get(bean_id).cloned().or_else(|| {
+            let session = self.pending_teams.get(bean_id)?;
+            Some(Agent::team("", session.clone(), crate::team::task_id(bean_id)?))
+        })
+    }
+
+    /// The team to close when a cancelled start comes back. None when the
+    /// start was not cancelled, or created nothing.
+    pub fn cancelled_start(&mut self, bean_id: &str, started: &Started) -> Option<Agent> {
+        self.launching.as_ref().filter(|l| l.cancelling && l.bean == bean_id)?;
+        let (task, session, block) = match started {
+            Started::Ready { task, session, block } => (task, session, block.as_str()),
+            Started::Partial {
+                task, session, block, ..
+            } => (task, session, block.as_deref().unwrap_or("")),
+            Started::Failed { .. } => return None,
+        };
+        self.launching = None;
+        // Kept until the close works, so a failed one can be tried again.
+        self.pending_teams.insert(bean_id.to_string(), session.clone());
+        Some(Agent::team(block, session.clone(), task.clone()))
     }
 
     /// A background team start finished.
@@ -645,6 +676,14 @@ impl App {
         let mv = match key.code {
             KeyCode::Char('X') => {
                 let bean = self.selection.selected.clone()?;
+                if let Some(l) = self.launching.as_mut().filter(|l| l.bean == bean) {
+                    if armed.as_deref() == Some(bean.as_str()) {
+                        l.cancelling = true;
+                        return Some(Command::CancelStart);
+                    }
+                    self.close_armed = (!l.cancelling).then_some(bean);
+                    return None;
+                }
                 if !self.agents.contains_key(&bean) && !self.pending_teams.contains_key(&bean) {
                     return None;
                 }
@@ -1151,6 +1190,52 @@ mod tests {
         app.apply_closed("demo-a", Ok(()), 6);
         assert!(!app.retro_needed.contains("demo-a"));
         assert!(app.agents.is_empty());
+    }
+
+    #[test]
+    fn x_twice_on_a_starting_team_cancels_it_and_keeps_what_is_left_to_close() {
+        use crate::team::{Started, TeamError};
+        let mut app = App::new(&project());
+        app.apply_load(Ok(vec![bean("demo-a", "todo")]), 0);
+        let launch = |app: &mut App| {
+            let task = "tr-demo-a".to_string();
+            app.apply_outcome("demo-a", Outcome::Launch { task }, 1);
+        };
+        let partial = || Started::Partial {
+            task: "tr-demo-a".into(),
+            session: "session:t".into(),
+            block: None,
+            error: TeamError::Failed {
+                code: "cancelled".into(),
+                message: "the start was cancelled".into(),
+            },
+        };
+        launch(&mut app);
+        assert_eq!(app.cancelled_start("demo-a", &partial()), None, "nobody cancelled it");
+        assert_eq!(app.on_key(key(KeyCode::Char('X'))), None);
+        assert_eq!(app.close_armed.as_deref(), Some("demo-a"));
+        assert_eq!(app.on_key(key(KeyCode::Char('X'))), Some(Command::CancelStart));
+        assert_eq!(app.on_key(key(KeyCode::Char('X'))), None, "already cancelling");
+        assert_eq!(app.close_armed, None);
+        let left = Agent::team("", "session:t", "tr-demo-a");
+        assert_eq!(app.cancelled_start("demo-a", &partial()), Some(left.clone()));
+        assert_eq!(app.launching, None);
+        assert_eq!(app.closable("demo-a"), Some(left), "a failed close can be tried again");
+        app.apply_closed("demo-a", Ok(()), 2);
+        assert_eq!(app.closable("demo-a"), None);
+
+        // The start won the race: the briefed team is closed all the same.
+        launch(&mut app);
+        app.launching.as_mut().unwrap().cancelling = true;
+        let ready = Started::Ready {
+            task: "tr-demo-a".into(),
+            session: "session:t".into(),
+            block: "block:w".into(),
+        };
+        assert_eq!(
+            app.cancelled_start("demo-a", &ready),
+            Some(Agent::team("block:w", "session:t", "tr-demo-a"))
+        );
     }
 
     #[test]

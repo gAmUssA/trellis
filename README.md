@@ -66,7 +66,7 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `Space` / `o`, click a card | read the bean: its body as rendered Markdown, with parent, blockers, children and a checklist bar; again (or `Esc`) closes |
 | `Ctrl-d` / `Ctrl-u`, `PgDn` / `PgUp`, wheel over it | scroll the open bean; `↑` `↓` move to the next bean |
 | `n` | select the next bean whose agent needs you and focus it |
-| `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays) |
+| `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays), or cancel a team that is still starting and close what it opened |
 | `z` | show or hide done |
 | `t` | switch between sections by status and a tree by parent (milestone → epic → feature/task), with rails and each parent's `▾ done/total` children |
 | `f` | in the tree: show only the selected bean's subtree; `Esc` or `f` again shows all |
@@ -144,6 +144,9 @@ scripts/make-team-fixture.sh          # prints {"path": ...}, a fresh git repo o
 If the worker stops at a startup dialog (trusting the worktree), the card
 moves to NEEDS YOU. Answer the dialog in its tab, then press Enter on the card
 again and trellis sends the brief.
+
+A start gets 5 minutes in all, then trellis stops waiting and the card asks for
+you. `X X` on the card cancels it sooner.
 
 ### Rex rounds
 
