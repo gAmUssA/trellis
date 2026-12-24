@@ -20,7 +20,7 @@
   │  • demo-t6f0  Narrow layout drop…  n│ 0  Esc    all sections               │                                     │
   │  • demo-w3n0  Odd priority is ke…  s│ click     a tile: only its section   │                                     │
   │  • demo-u2m0  日本語のタイトルで…  n│ click     a card: read it            │                                     │
-  │  • demo-t0j0  Jump to an agent t…  n│ X X       close the bean's agent     │                                     │
+  │  • demo-t0j0  Jump to an agent t…  n│ X X       close agent / cancel start │                                     │
   │  ◇ demo-e2b0  Agent dispatch fro…  n│ r         reload now                 │                                     │
   │  • demo-t7g0  A very long title …  l│ q         quit                       │                                     │
   │  • demo-t8h0  Several projects i…  d└ any key closes ──────────────────────┘                                     │

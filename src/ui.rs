@@ -512,6 +512,12 @@ fn footer_line(app: &App, wide: bool, w: usize, now: i64) -> Line<'static> {
     }
     if let Some(bean) = &app.close_armed {
         let short = crate::board::short_id(bean, app.prefix.as_deref());
+        if app.launching.as_ref().is_some_and(|l| l.bean == *bean) {
+            return Line::from(Span::styled(
+                truncate(&format!("X again cancels {short}'s team start"), w),
+                Style::new().fg(t.warn),
+            ));
+        }
         let what = if app.retro_needed.contains(bean) {
             "team, saving a closing retrospective first"
         } else if app.agents.get(bean).is_some_and(|a| a.task.is_some()) || app.pending_teams.contains_key(bean) {
@@ -711,7 +717,7 @@ fn help_overlay(frame: &mut Frame, area: Rect, t: &Theme) {
         ("0  Esc", "all sections"),
         ("click", "a tile: only its section"),
         ("click", "a card: read it"),
-        ("X X", "close the bean's agent"),
+        ("X X", "close agent / cancel start"),
         ("r", "reload now"),
         ("q", "quit"),
     ];
@@ -1453,7 +1459,11 @@ fn side_panel(frame: &mut Frame, area: Rect, app: &App, now: i64) {
                     agent_glyph(t, state, now)
                 };
                 let state_text = if agent.block_id.is_empty() {
-                    "starting"
+                    if app.launching.as_ref().is_some_and(|l| l.cancelling) {
+                        "stopping"
+                    } else {
+                        "starting"
+                    }
                 } else {
                     state_word(state)
                 };

@@ -394,7 +394,7 @@ mod tests {
     use crate::rex::{BlockInfo, Opened, RexError};
     use crate::status::{Records, parse_program_status};
     use crate::team::DownOut;
-    use crate::team::{SpawnOut, StatusOut, TeamError, UpOut, WorkerOut};
+    use crate::team::{SpawnOut, StatusOut, Stop, TeamError, UpOut, WorkerOut};
     use std::collections::BTreeMap;
     use std::path::Path;
     use std::sync::Mutex;
@@ -498,10 +498,10 @@ mod tests {
         fn up(&self, _task: &str, _repo: &Path) -> Result<UpOut, TeamError> {
             unreachable!("activate never starts a team itself")
         }
-        fn spawn(&self, _task: &str, _role: &str, _agent: &str) -> Result<SpawnOut, TeamError> {
+        fn spawn(&self, _task: &str, _role: &str, _agent: &str, _stop: &Stop) -> Result<SpawnOut, TeamError> {
             unreachable!()
         }
-        fn assign(&self, _task: &str, _role: &str, _brief: &Path) -> Result<(), TeamError> {
+        fn assign(&self, _task: &str, _role: &str, _brief: &Path, _stop: &Stop) -> Result<(), TeamError> {
             unreachable!()
         }
         fn status(&self, task: &str) -> Result<StatusOut, TeamError> {
@@ -907,11 +907,11 @@ mod tests {
             fn up(&self, t: &str, r: &Path) -> Result<UpOut, TeamError> {
                 self.0.up(t, r)
             }
-            fn spawn(&self, t: &str, r: &str, a: &str) -> Result<SpawnOut, TeamError> {
-                self.0.spawn(t, r, a)
+            fn spawn(&self, t: &str, r: &str, a: &str, s: &Stop) -> Result<SpawnOut, TeamError> {
+                self.0.spawn(t, r, a, s)
             }
-            fn assign(&self, t: &str, r: &str, b: &Path) -> Result<(), TeamError> {
-                self.0.assign(t, r, b)
+            fn assign(&self, t: &str, r: &str, b: &Path, s: &Stop) -> Result<(), TeamError> {
+                self.0.assign(t, r, b, s)
             }
             fn status(&self, t: &str) -> Result<StatusOut, TeamError> {
                 self.0.status(t)

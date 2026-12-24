@@ -5,12 +5,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{self, Event};
-use trellis::app::{App, Command, Load, Tone};
+use trellis::app::{Agent, App, Command, Load, Tone};
 use trellis::cli::{Cli, RunArgs};
 use trellis::dispatch::{AgentProgram, Dispatcher, Outcome, TeamCfg};
 use trellis::rex::{CliRex, EventStream};
 use trellis::source::{BeanSource, CliSource, Project};
-use trellis::team::{self, CliTeam, Started};
+use trellis::team::{self, CliTeam, Started, Stop};
 use trellis::time::now_epoch;
 use trellis::ui;
 
@@ -201,6 +201,7 @@ fn run(
     let mut relist = true;
     // A team starts off the UI loop: `spawn` can wait minutes for the agent.
     let (started_tx, started_rx) = mpsc::channel::<(String, Started)>();
+    let mut starting: Option<Arc<Stop>> = None;
     // The counts and the bar grow in over INTRO after the first good load.
     let mut intro: Option<Instant> = None;
     let usage_bin = std::env::var("TRELLIS_OPENUSAGE_BIN").unwrap_or_else(|_| "openusage".into());
@@ -278,6 +279,14 @@ fn run(
         }
         app.anim = intro.map_or(0.0, |i| (i.elapsed().as_secs_f32() / INTRO.as_secs_f32()).min(1.0));
         while let Ok((bean, started)) = started_rx.try_recv() {
+            starting = None;
+            relist = true;
+            if let Some(agent) = app.cancelled_start(&bean, &started) {
+                if let Some(d) = &dispatch {
+                    close_agent(d, &mut app, &bean, &agent, now);
+                }
+                continue;
+            }
             if let (
                 Some(d),
                 Started::Ready { task, session, block }
@@ -292,7 +301,6 @@ fn run(
                 d.remember(task, session, block);
             }
             app.apply_started(&bean, started, now);
-            relist = true;
         }
         if let Some(d) = &dispatch {
             if stream.is_none() && last_stream_try.is_none_or(|t| t.elapsed() >= RETRY) {
@@ -393,9 +401,18 @@ fn run(
                             let brief = team::brief(task, &id, &title, &src.body(&id));
                             let (cfg, task, root, tx, bean) =
                                 (cfg.clone(), task.clone(), d.cwd.clone(), started_tx.clone(), id.clone());
+                            let stop = Arc::new(Stop::after(team::START_LIMIT));
+                            starting = Some(stop.clone());
                             std::thread::spawn(move || {
-                                let started =
-                                    team::start(cfg.lead.as_ref(), &task, &root, &cfg.agent, &brief, &cfg.brief_dir);
+                                let started = team::start(
+                                    cfg.lead.as_ref(),
+                                    &task,
+                                    &root,
+                                    &cfg.agent,
+                                    &brief,
+                                    &cfg.brief_dir,
+                                    &stop,
+                                );
                                 // The UI may have quit; a closed channel has no one to tell.
                                 let _ignored = tx.send((bean, started));
                             });
@@ -432,34 +449,34 @@ fn run(
                 }
                 Some(Command::Close) => {
                     let bean = app.selection.selected.clone().unwrap_or_default();
-                    match (&dispatch, app.agents.get(&bean).cloned()) {
-                        (Some(d), Some(agent)) => {
-                            let result = if app.retro_needed.contains(&bean) {
-                                let title = app.selected_card().map(|(c, _)| c.title.clone()).unwrap_or_default();
-                                let state = agent
-                                    .status()
-                                    .map_or_else(|| "unknown".to_string(), |s| format!("{:?}", s.state).to_lowercase());
-                                let task = agent.task.clone().unwrap_or_default();
-                                d.close_with_retro(&agent, &team::closing_note(&task, &bean, &title, &state))
-                            } else {
-                                d.close(&agent)
-                            };
-                            app.apply_closed(&bean, result, now);
-                        }
-                        (Some(d), None) if d.team.is_some() => {
-                            // A team still at its startup dialog: down it by task id.
-                            let session = app.pending_teams.get(&bean).cloned().unwrap_or_default();
-                            let result = team::task_id(&bean)
-                                .ok_or_else(|| trellis::dispatch::CloseError::Other("no task id".to_string()))
-                                .and_then(|task| d.close(&trellis::app::Agent::team("", session, task)));
-                            app.apply_closed(&bean, result, now);
-                        }
-                        _ => {}
+                    if let (Some(d), Some(agent)) = (&dispatch, app.closable(&bean)) {
+                        close_agent(d, &mut app, &bean, &agent, now);
                     }
                     relist = true;
+                }
+                Some(Command::CancelStart) => {
+                    if let Some(stop) = &starting {
+                        stop.cancel();
+                    }
+                    app.notify("Cancelling the start, then closing what it opened…", Tone::Info, now);
                 }
                 None => {}
             }
         }
     }
+}
+
+/// Close an agent, saving a closing note first when the lead asked for one.
+fn close_agent(d: &Dispatcher<CliRex>, app: &mut App, bean: &str, agent: &Agent, now: i64) {
+    let result = if app.retro_needed.contains(bean) {
+        let title = app.selected_card().map(|(c, _)| c.title.clone()).unwrap_or_default();
+        let state = agent
+            .status()
+            .map_or_else(|| "unknown".to_string(), |s| format!("{:?}", s.state).to_lowercase());
+        let task = agent.task.clone().unwrap_or_default();
+        d.close_with_retro(agent, &team::closing_note(&task, bean, &title, &state))
+    } else {
+        d.close(agent)
+    };
+    app.apply_closed(bean, result, now);
 }

@@ -134,8 +134,9 @@ pub struct StatusOut {
 
 pub trait TeamLead: Send + Sync {
     fn up(&self, task: &str, repo: &Path) -> Result<UpOut, TeamError>;
-    fn spawn(&self, task: &str, role: &str, agent: &str) -> Result<SpawnOut, TeamError>;
-    fn assign(&self, task: &str, role: &str, brief: &Path) -> Result<(), TeamError>;
+    /// `spawn` and `assign` end early, as `cancelled` or `timeout`, when `stop` says so.
+    fn spawn(&self, task: &str, role: &str, agent: &str, stop: &Stop) -> Result<SpawnOut, TeamError>;
+    fn assign(&self, task: &str, role: &str, brief: &Path, stop: &Stop) -> Result<(), TeamError>;
     fn status(&self, task: &str) -> Result<StatusOut, TeamError>;
     fn down(&self, task: &str) -> Result<DownOut, TeamError>;
     /// Save a retrospective note; `down` refuses (`retro_required`) without one
@@ -235,9 +236,48 @@ pub fn safe_setting(value: Option<&str>) -> bool {
 pub const QUICK_CALL: Duration = Duration::from_secs(5);
 /// `down` closes worker tabs and may save state, so it gets longer.
 pub const DOWN_CALL: Duration = Duration::from_secs(60);
-/// `up`, `spawn` and `assign` wait for agents to start; `spawn` alone has a
-/// 90 s timeout of its own in the lead.
-pub const START_CALL: Duration = Duration::from_secs(300);
+/// `up` only opens a session. It is never cancelled, so trellis always knows
+/// which session a cancelled start has to close.
+pub const UP_CALL: Duration = Duration::from_secs(60);
+/// A whole start: `spawn` and `assign` wait for the agent, and share what is left.
+pub const START_LIMIT: Duration = Duration::from_secs(300);
+
+/// Ends a team start early: at its deadline, or when the user cancels it.
+#[derive(Debug)]
+pub struct Stop {
+    cancelled: std::sync::atomic::AtomicBool,
+    began: Instant,
+    limit: Duration,
+}
+
+impl Stop {
+    pub fn after(limit: Duration) -> Self {
+        Self {
+            cancelled: std::sync::atomic::AtomicBool::new(false),
+            began: Instant::now(),
+            limit,
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn left(&self) -> Duration {
+        self.limit.saturating_sub(self.began.elapsed())
+    }
+}
+
+fn cancelled() -> TeamError {
+    TeamError::Failed {
+        code: "cancelled".into(),
+        message: "the start was cancelled".into(),
+    }
+}
 
 impl CliTeam {
     fn command(&self, args: &[&str]) -> Command {
@@ -256,6 +296,18 @@ impl CliTeam {
     /// past `deadline` (a `timeout` error), so a hung lead never holds up
     /// its caller.
     pub fn run_within(&self, args: &[&str], deadline: Duration) -> Result<String, TeamError> {
+        self.run(args, deadline, None)
+    }
+
+    /// Run a step of a team start, until `stop` ends it.
+    fn run_step(&self, args: &[&str], stop: &Stop) -> Result<String, TeamError> {
+        if stop.is_cancelled() {
+            return Err(cancelled());
+        }
+        self.run(args, stop.left(), Some(stop))
+    }
+
+    fn run(&self, args: &[&str], deadline: Duration, stop: Option<&Stop>) -> Result<String, TeamError> {
         use std::os::unix::process::CommandExt;
         let mut child = self
             .command(args)
@@ -280,12 +332,12 @@ impl CliTeam {
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
+                Ok(None) if stop.is_some_and(Stop::is_cancelled) => {
+                    stop_child(&mut child);
+                    return Err(cancelled());
+                }
                 Ok(None) if started.elapsed() >= deadline => {
-                    kill_group(child.id());
-                    // Reap it; a lead that is gone already is just as good.
-                    if child.kill().is_ok() {
-                        let _reaped = child.wait();
-                    }
+                    stop_child(&mut child);
                     return Err(TeamError::Failed {
                         code: "timeout".into(),
                         message: format!(
@@ -313,6 +365,14 @@ impl CliTeam {
             return Err(parse_error(&err, status.code()));
         }
         Ok(out)
+    }
+}
+
+fn stop_child(child: &mut std::process::Child) {
+    kill_group(child.id());
+    // Reap it; a lead that is gone already is just as good.
+    if child.kill().is_ok() {
+        let _reaped = child.wait();
     }
 }
 
@@ -346,19 +406,19 @@ fn read_in_background(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receive
 
 impl TeamLead for CliTeam {
     fn up(&self, task: &str, repo: &Path) -> Result<UpOut, TeamError> {
-        parse_json(&self.run_within(&["up", "--task", task, "--repo", &repo.to_string_lossy()], START_CALL)?)
+        parse_json(&self.run_within(&["up", "--task", task, "--repo", &repo.to_string_lossy()], UP_CALL)?)
     }
 
-    fn spawn(&self, task: &str, role: &str, agent: &str) -> Result<SpawnOut, TeamError> {
+    fn spawn(&self, task: &str, role: &str, agent: &str, stop: &Stop) -> Result<SpawnOut, TeamError> {
         let mut args = vec!["spawn", "--task", task, "--role", role, "--agent", agent];
         if self.safe {
             args.push("--safe");
         }
-        parse_json(&self.run_within(&args, START_CALL)?)
+        parse_json(&self.run_step(&args, stop)?)
     }
 
-    fn assign(&self, task: &str, role: &str, brief: &Path) -> Result<(), TeamError> {
-        self.run_within(
+    fn assign(&self, task: &str, role: &str, brief: &Path, stop: &Stop) -> Result<(), TeamError> {
+        self.run_step(
             &[
                 "assign",
                 "--task",
@@ -368,9 +428,19 @@ impl TeamLead for CliTeam {
                 "--brief",
                 &brief.to_string_lossy(),
             ],
-            START_CALL,
+            stop,
         )
         .map(|_| ())
+        .map_err(|e| match e.code() {
+            // Cut off mid-delivery, the brief may already sit in the worker: never resend it.
+            "timeout" => TeamError::Failed {
+                code: "delivery_unconfirmed".into(),
+                message:
+                    "the brief may or may not have reached the worker before the start ran out of time; check its tab"
+                        .into(),
+            },
+            _ => e,
+        })
     }
 
     fn status(&self, task: &str) -> Result<StatusOut, TeamError> {
@@ -503,7 +573,16 @@ pub enum Started {
 }
 
 /// `up`, `spawn`, write the brief, `assign`: the whole start, run off the UI loop.
-pub fn start(lead: &dyn TeamLead, task: &str, repo: &Path, agent: &str, brief_text: &str, brief_dir: &Path) -> Started {
+/// `stop` ends it early; what `up` opened is then left to the caller to close.
+pub fn start(
+    lead: &dyn TeamLead,
+    task: &str,
+    repo: &Path,
+    agent: &str,
+    brief_text: &str,
+    brief_dir: &Path,
+    stop: &Stop,
+) -> Started {
     let up = match lead.up(task, repo) {
         Ok(up) => up,
         Err(error) => return Started::Failed { error },
@@ -514,7 +593,7 @@ pub fn start(lead: &dyn TeamLead, task: &str, repo: &Path, agent: &str, brief_te
         block,
         error,
     };
-    let spawned = match lead.spawn(task, ROLE, agent) {
+    let spawned = match lead.spawn(task, ROLE, agent, stop) {
         Ok(s) => s,
         Err(error) => return partial(None, error),
     };
@@ -526,7 +605,7 @@ pub fn start(lead: &dyn TeamLead, task: &str, repo: &Path, agent: &str, brief_te
         };
         return partial(Some(spawned.block), error);
     }
-    match lead.assign(task, ROLE, &path) {
+    match lead.assign(task, ROLE, &path, stop) {
         Ok(()) => Started::Ready {
             task: task.to_string(),
             session: up.session,
@@ -699,6 +778,67 @@ mod tests {
         assert!(!child_alive, "and what it started");
     }
 
+    /// A lead whose `up` answers at once and whose `$1` step hangs; `mark` is
+    /// written when that step begins.
+    fn hanging_at(tag: &str, step: &str) -> CliTeam {
+        script_lead(
+            tag,
+            &format!(
+                r#"case $1 in
+{step}) echo begun > "$REX_TEAM_HOME/mark"; sleep 30 ;;
+up) echo '{{"task":"tr-a","session":"session:t"}}' ;;
+spawn) echo '{{"block":"block:w"}}' ;;
+esac"#
+            ),
+        )
+    }
+
+    fn start_with(lead: &CliTeam, stop: &Stop) -> Started {
+        start(lead, "tr-a", Path::new("/repo"), "claude", "brief", &lead.home, stop)
+    }
+
+    // Far below the 30 s a hanging step sleeps, far above process start-up.
+    const STOPPED_WITHIN: Duration = Duration::from_secs(8);
+
+    #[test]
+    fn cancelling_a_start_stops_the_lead_and_names_the_session_to_close() {
+        let lead = hanging_at("cancel", "spawn");
+        let stop = Stop::after(START_LIMIT);
+        let began = Instant::now();
+        let out = std::thread::scope(|s| {
+            let running = s.spawn(|| start_with(&lead, &stop));
+            while !lead.home.join("mark").is_file() && began.elapsed() < STOPPED_WITHIN {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stop.cancel();
+            running.join().unwrap()
+        });
+        let took = began.elapsed();
+        std::fs::remove_dir_all(&lead.home).unwrap();
+        assert!(
+            matches!(&out, Started::Partial { session, error, .. } if session == "session:t" && error.code() == "cancelled"),
+            "{out:?}"
+        );
+        assert!(took < STOPPED_WITHIN, "stopped after {took:?}");
+    }
+
+    #[test]
+    fn one_deadline_covers_the_start_and_a_cut_off_brief_is_unconfirmed() {
+        const LIMIT: Duration = Duration::from_secs(1);
+        for (step, code) in [("spawn", "timeout"), ("assign", "delivery_unconfirmed")] {
+            let lead = hanging_at(&format!("limit-{step}"), step);
+            let began = Instant::now();
+            let out = start_with(&lead, &Stop::after(LIMIT));
+            let took = began.elapsed();
+            std::fs::remove_dir_all(&lead.home).unwrap();
+            assert!(
+                matches!(&out, Started::Partial { error, .. } if error.code() == code),
+                "{step}: {out:?}"
+            );
+            assert!(took < STOPPED_WITHIN, "{step} stopped after {took:?}");
+        }
+    }
+
     #[test]
     fn a_lead_that_answers_in_time_is_read_and_its_error_envelope_kept() {
         let lead = script_lead(
@@ -731,7 +871,12 @@ mod tests {
                 openusage: None,
                 safe,
             };
-            assert_eq!(lead.spawn("tr-demo-a", "dev", "claude").unwrap().block, "block:w");
+            assert_eq!(
+                lead.spawn("tr-demo-a", "dev", "claude", &Stop::after(START_LIMIT))
+                    .unwrap()
+                    .block,
+                "block:w"
+            );
         }
         let calls = std::fs::read_to_string(home.join("calls")).unwrap();
         std::fs::remove_dir_all(&home).unwrap();
@@ -858,7 +1003,7 @@ mod tests {
                 session: "session:t".into(),
             })
         }
-        fn spawn(&self, _task: &str, _role: &str, _agent: &str) -> Result<SpawnOut, TeamError> {
+        fn spawn(&self, _task: &str, _role: &str, _agent: &str, _stop: &Stop) -> Result<SpawnOut, TeamError> {
             self.step("spawn").map(|_| SpawnOut {
                 block: "block:w".into(),
                 worktree: None,
@@ -866,7 +1011,7 @@ mod tests {
                 state: Some("idle".into()),
             })
         }
-        fn assign(&self, _task: &str, _role: &str, brief: &Path) -> Result<(), TeamError> {
+        fn assign(&self, _task: &str, _role: &str, brief: &Path, _stop: &Stop) -> Result<(), TeamError> {
             assert!(brief.is_file(), "the brief is written before assign");
             self.step("assign")
         }
@@ -892,7 +1037,15 @@ mod tests {
                 fail_at,
                 ..Default::default()
             };
-            let out = start(&lead, "tr-a", Path::new("/repo"), "claude", "brief", &dir);
+            let out = start(
+                &lead,
+                "tr-a",
+                Path::new("/repo"),
+                "claude",
+                "brief",
+                &dir,
+                &Stop::after(START_LIMIT),
+            );
             (out, lead.calls.into_inner().unwrap())
         };
         let (ok, calls) = run(None);

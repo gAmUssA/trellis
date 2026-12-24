@@ -570,10 +570,22 @@ mod tests {
         fn up(&self, _: &str, _: &std::path::Path) -> Result<crate::team::UpOut, crate::team::TeamError> {
             unreachable!()
         }
-        fn spawn(&self, _: &str, _: &str, _: &str) -> Result<crate::team::SpawnOut, crate::team::TeamError> {
+        fn spawn(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &crate::team::Stop,
+        ) -> Result<crate::team::SpawnOut, crate::team::TeamError> {
             unreachable!()
         }
-        fn assign(&self, _: &str, _: &str, _: &std::path::Path) -> Result<(), crate::team::TeamError> {
+        fn assign(
+            &self,
+            _: &str,
+            _: &str,
+            _: &std::path::Path,
+            _: &crate::team::Stop,
+        ) -> Result<(), crate::team::TeamError> {
             unreachable!()
         }
         fn status(&self, _: &str) -> Result<crate::team::StatusOut, crate::team::TeamError> {
