@@ -81,6 +81,7 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 Cards with a checklist show how much of it is ticked (`☑ 2/5`); in the bean
 view `- [x]` items read `✓` and struck through, `- [ ]` items `☐`. A click
 only opens a bean: starting an agent stays on Enter.
+Where the board is too narrow for both, the CHECK column gives way to PARENT.
 
 The board reloads by itself within a second of any bean file changing.
 trellis takes the mouse for tile and card clicks and the wheel; to select text in its

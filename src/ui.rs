@@ -1103,7 +1103,8 @@ struct Cols {
     id: usize,
     title: usize,
     blocker: bool,
-    /// Width of the checklist column; 0 when no card has a checklist.
+    /// Width of the checklist column; 0 when no card has a checklist, or when
+    /// it would push the parent column off.
     check: usize,
     /// The parent column fits; a board squeezed beside the detail drops it.
     parent: bool,
@@ -1147,9 +1148,18 @@ fn cols(app: &App, w: usize) -> Cols {
         .max()
         .unwrap_or(0);
     let check_w = if check > 0 { check + 2 } else { 0 };
-    let fixed = 3 + id + 2 + 2 + PRIO_W + blocker_w + check_w + AGE_W + 1 + 2;
-    let parent = !tree && w.saturating_sub(fixed + PARENT_W + 2) >= TITLE_MIN_WITH_PARENT;
-    let fixed = fixed + if parent { PARENT_W + 2 } else { 0 };
+    let base = 3 + id + 2 + 2 + PRIO_W + blocker_w + AGE_W + 1 + 2;
+    let parent_fits =
+        |check_w: usize| !tree && w.saturating_sub(base + check_w + PARENT_W + 2) >= TITLE_MIN_WITH_PARENT;
+    // Short of room, the checklist gives way to parents: its counts also show in the bean.
+    let has_parents = cards().any(|c| c.parent.is_some());
+    let (check, check_w) = if has_parents && !parent_fits(check_w) && parent_fits(0) {
+        (0, 0)
+    } else {
+        (check, check_w)
+    };
+    let parent = parent_fits(check_w);
+    let fixed = base + check_w + if parent { PARENT_W + 2 } else { 0 };
     Cols {
         id,
         title: w.saturating_sub(fixed).max(10),
@@ -1254,7 +1264,9 @@ fn wide_card(
                 } else {
                     round.stage.clone()
                 };
-                let n = (tag.width() + 1).min(title_w.saturating_sub(5));
+                // What needs you is spelled out, even if it leaves the title a sliver.
+                let keep = if round.needs_you { 2 } else { 5 };
+                let n = (tag.width() + 1).min(title_w.saturating_sub(keep));
                 spans.push(Span::styled(format!("{} ", fit(&tag, n - 1)), round_style(t, round)));
                 title_w -= n;
             }

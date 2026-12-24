@@ -10,20 +10,20 @@
   ■ in progress   ■ up next   ■ blocked │ Enter     start agent or jump to it  │
                                         │ Space o   read / close the bean      │
   ┌ BOARD ──────────────────────────────│ ^d ^u     scroll the open bean       │AGENTS ──────────────────────────────┐
-  │    BEAN       TITLE                 │ R         recorded Rex rounds        │none yet · ⏎ on a bean starts one    │
+  │    BEAN       TITLE                P│ R         recorded Rex rounds        │none yet · ⏎ on a bean starts one    │
   │  ■ IN PROGRESS  2                   │ t         tree by parent / by status │─────────────────────────────────────┘
-  │ ▌◆ demo-m1a0  Milestone 1: read-on… │ f         only this branch / all     │EVENTS ──────────────────────────────┐
-  │  ✦ demo-f3c0  Sections grouped by … │ p         go to the parent bean      │quiet so far                         │
+  │ ▌◆ demo-m1a0  Milestone 1: read-…  h│ f         only this branch / all     │EVENTS ──────────────────────────────┐
+  │  ✦ demo-f3c0  Sections grouped b…  n│ p         go to the parent bean      │quiet so far                         │
   │  ■ UP NEXT  9                       │ n         next agent that needs you  │                                     │
-  │  ✖ demo-b4d0  Board flickers on re… │ z         show / hide done           │                                     │
-  │  • demo-t5e0  Snapshot tests at 40… │ 1-6       one section; again all     │                                     │
-  │  • demo-t6f0  Narrow layout drops … │ 0  Esc    all sections               │                                     │
-  │  • demo-w3n0  Odd priority is kept  │ click     a tile: only its section   │                                     │
-  │  • demo-u2m0  日本語のタイトルで幅… │ click     a card: read it            │                                     │
-  │  • demo-t0j0  Jump to an agent tab… │ X X       close the bean's agent     │                                     │
-  │  ◇ demo-e2b0  Agent dispatch from … │ r         reload now                 │                                     │
-  │  • demo-t7g0  A very long title th… │ q         quit                       │                                     │
-  │  • demo-t8h0  Several projects in … └ any key closes ──────────────────────┘                                     │
+  │  ✖ demo-b4d0  Board flickers on …  c│ z         show / hide done           │                                     │
+  │  • demo-t5e0  Snapshot tests at …  h│ 1-6       one section; again all     │                                     │
+  │  • demo-t6f0  Narrow layout drop…  n│ 0  Esc    all sections               │                                     │
+  │  • demo-w3n0  Odd priority is ke…  s│ click     a tile: only its section   │                                     │
+  │  • demo-u2m0  日本語のタイトルで…  n│ click     a card: read it            │                                     │
+  │  • demo-t0j0  Jump to an agent t…  n│ X X       close the bean's agent     │                                     │
+  │  ◇ demo-e2b0  Agent dispatch fro…  n│ r         reload now                 │                                     │
+  │  • demo-t7g0  A very long title …  l│ q         quit                       │                                     │
+  │  • demo-t8h0  Several projects i…  d└ any key closes ──────────────────────┘                                     │
   │  ■ BLOCKED  1                                                           │ │                                      │
   └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
 
