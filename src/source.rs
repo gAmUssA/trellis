@@ -22,6 +22,8 @@ pub enum SourceError {
     NotInstalled { bin: String },
     /// No `.beans.yml` in the directory or any parent.
     NoProject { dir: PathBuf },
+    /// `.beans.yml` is there but could not be read.
+    BadConfig { path: PathBuf, detail: String },
     /// `beans` ran and exited non-zero; holds its first meaningful stderr line.
     Failed { message: String },
     /// `beans` printed something that is not the JSON trellis expects.
@@ -39,6 +41,11 @@ impl fmt::Display for SourceError {
                 f,
                 "No beans project at {}. Run `beans init` there, or start trellis with a project path: trellis ~/src/my-project",
                 dir.display()
+            ),
+            Self::BadConfig { path, detail } => write!(
+                f,
+                "Cannot read {} ({detail}). Make it a readable UTF-8 file, then press r.",
+                path.display()
             ),
             Self::Failed { message } => write!(f, "{message} Press r to retry."),
             Self::BadOutput { detail } => write!(
@@ -129,7 +136,10 @@ impl Project {
         while let Some(d) = cur {
             let cfg = d.join(".beans.yml");
             if cfg.is_file() {
-                let text = std::fs::read_to_string(&cfg).unwrap_or_default();
+                let text = std::fs::read_to_string(&cfg).map_err(|e| SourceError::BadConfig {
+                    path: cfg.clone(),
+                    detail: e.to_string(),
+                })?;
                 let path = config_value(&text, "path").unwrap_or_else(|| ".beans".to_string());
                 return Ok(Self {
                     root: d.to_path_buf(),
@@ -274,6 +284,19 @@ mod tests {
         let bad_time = ONE.replace("2026-12-01T00:00:00Z", "soon");
         let err = parse_beans(&bad_time).unwrap_err();
         assert!(err.to_string().contains("bad timestamp \"soon\" on demo-a1b2"), "{err}");
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_an_error_naming_it() {
+        let dir = std::env::temp_dir().join(format!("trellis-bad-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Not UTF-8, which fails the read for any user, root included.
+        std::fs::write(dir.join(".beans.yml"), b"beans:\n  path: \xff\n").unwrap();
+        let found = Project::discover(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let says = found.unwrap_err().to_string();
+        assert!(says.contains(".beans.yml"), "{says}");
+        assert!(says.contains("UTF-8"), "{says}");
     }
 
     #[test]
