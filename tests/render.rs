@@ -706,3 +706,14 @@ fn rounds_view_handles_unlinked_tasks_and_cannot_dispatch() {
     assert!(!app.detail.rounds);
     assert_eq!(app.selection.selected, selection);
 }
+
+#[test]
+fn the_checklist_column_gives_way_to_parents_when_room_is_short() {
+    let header = |w: u16| {
+        let text = render_text(&mut loaded(), w, 30);
+        text.lines().find(|l| l.contains("BEAN  ")).unwrap().to_string()
+    };
+    let (usual, wide) = (header(120), header(160));
+    assert!(usual.contains("PARENT") && !usual.contains("CHECK"), "{usual}");
+    assert!(wide.contains("PARENT") && wide.contains("CHECK"), "{wide}");
+}
