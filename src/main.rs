@@ -192,12 +192,12 @@ fn run(
     terminal.draw(|f| ui::render(f, &mut app, now_epoch()))?;
 
     let mut fingerprint = None;
-    let mut last_poll = Instant::now() - POLL;
+    let mut last_poll: Option<Instant> = None;
     let mut reload = true;
     // Agent status streams from `rex events --all`; while the stream is down,
     // agents are polled each POLL and the stream is retried each RETRY.
     let mut stream: Option<EventStream> = None;
-    let mut last_stream_try = Instant::now() - RETRY;
+    let mut last_stream_try: Option<Instant> = None;
     let mut relist = true;
     // A team starts off the UI loop: `spawn` can wait minutes for the agent.
     let (started_tx, started_rx) = mpsc::channel::<(String, Started)>();
@@ -295,8 +295,8 @@ fn run(
             relist = true;
         }
         if let Some(d) = &dispatch {
-            if stream.is_none() && last_stream_try.elapsed() >= RETRY {
-                last_stream_try = Instant::now();
+            if stream.is_none() && last_stream_try.is_none_or(|t| t.elapsed() >= RETRY) {
+                last_stream_try = Some(Instant::now());
                 stream = EventStream::spawn(&d.rex.events_argv()).ok();
                 relist = true;
             }
@@ -314,8 +314,8 @@ fn run(
             }
         }
         if let Some(src) = &source {
-            if last_poll.elapsed() >= POLL {
-                last_poll = Instant::now();
+            if last_poll.is_none_or(|t| t.elapsed() >= POLL) {
+                last_poll = Some(Instant::now());
                 relist |= stream.is_none();
                 let fp = src.project.fingerprint();
                 if fp != fingerprint {
