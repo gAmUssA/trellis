@@ -127,10 +127,12 @@ its own worktree and branch, so your checkout is not touched. Only one team
 runs at a time. The worker's questions show on its card as NEEDS YOU; Enter
 jumps to its tab to answer.
 
-Prompts depend on the agent's own config too. `--safe` only leaves out the
-lead's allow-all flag, so a Claude whose `~/.claude/settings.json` sets
-`permissions.defaultMode` to `bypassPermissions` still runs without prompts.
-Check that setting before starting teams on work you care about.
+Prompts need a recent team lead. From coding-policy 2.9.0, `--safe` makes
+Claude ask even when your `~/.claude/settings.json` sets
+`permissions.defaultMode` to `bypassPermissions`; an older lead lets that
+setting win, and the worker runs without prompts. Grok and Codex need 3.5.0;
+Codex asks only to go beyond its workspace sandbox, not for each command. The
+lead refuses to start agy, pi and copilot with `--safe`.
 
 To try teams on a scratch project first:
 

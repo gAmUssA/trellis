@@ -201,7 +201,7 @@ pub struct CliTeam {
     pub openusage: Option<PathBuf>,
     /// Spawn workers with `--safe`: the agent keeps its approval prompts,
     /// which trellis shows as needs you. Off (`TRELLIS_TEAM_SAFE=0`), the lead
-    /// starts it allow-all.
+    /// starts it allow-all. Leads before 2.9.0 let a bypass default win.
     pub safe: bool,
 }
 
