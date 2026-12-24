@@ -180,26 +180,25 @@ EVENTS. In `--demo` it always reads `openusage` (ADR 0008, ADR 0010).
 `rex/trellis.lua` adds two palette actions: `trellis_board` (Enter starts a
 team) and `trellis_demo` (Enter opens the stand-in agent); `trellis_team`
 stays as an alias of `trellis_board`. Each opens trellis in a split beside the focused terminal,
-for its directory. trellis never edits your Rex config: add these lines to
-`~/.config/rex/init.lua` yourself, then run `rex config reload`.
+for its directory. trellis never edits your Rex config. It prints the lines
+to add, with the paths of the trellis you run:
 
-Installed with Homebrew, the Lua file is in `$(brew --prefix)/share/trellis`
-(`/opt/homebrew/share/trellis` on Apple Silicon):
+```sh
+trellis rex-snippet     # ./target/release/trellis rex-snippet from a checkout
+```
+
+Put them in `~/.config/rex/init.lua`, then run `rex config reload`. With
+Homebrew on Apple Silicon they are:
 
 ```lua
 package.path = package.path .. ";/opt/homebrew/share/trellis/?.lua"
 require("trellis").setup{
   bin = "/opt/homebrew/bin/trellis",
-  key = "ctrl+space>b",   -- optional: a key for trellis_board
+  -- key = "ctrl+space>b",   -- optional: a key that opens the board
 }
 ```
 
-From a source checkout, point both at the checkout instead:
-
-```lua
-package.path = package.path .. ";" .. os.getenv("HOME") .. "/src/trellis/rex/?.lua"
-require("trellis").setup{ bin = os.getenv("HOME") .. "/src/trellis/target/release/trellis" }
-```
+Homebrew's paths stay the same when trellis is upgraded.
 
 `rex config check rex/example-init.lua` shows what it loads.
 
@@ -232,7 +231,7 @@ Rex is a desktop app that CI runners cannot host, so these run only on a
 machine with Rex, by hand:
 
 - `cargo test -- --include-ignored`, which adds the one test that loads
-  `rex/example-init.lua` through `rex config check` (a pass: 2 actions, 1
+  `rex/example-init.lua` through `rex config check` (a pass: 3 actions, 1
   binding, no errors);
 
 - `scripts/capture.sh`, `scripts/demo-live.sh`, `scripts/demo-team.sh` and

@@ -17,6 +17,7 @@ use trellis::ui;
 const USAGE: &str = "trellis — a board for a beans project
 
 Usage: trellis [--demo] [--select BEAN_ID] [PROJECT_DIR]
+       trellis rex-snippet
 
 PROJECT_DIR defaults to the current directory; trellis looks for .beans.yml
 there and in its parents, as beans does.
@@ -35,6 +36,9 @@ project inside a git repository; Enter again jumps to it. Settings:
                   trellis without agents.
 --select BEAN_ID  start with that bean selected.
 --team            accepted for older bindings; teams are the default.
+
+rex-snippet       print the lines that add trellis to Rex's command palette,
+                  for you to put in ~/.config/rex/init.lua.
 
 Keys: arrows or j/k move, Enter start/jump, n next waiting, X X close agent,
 Tab next section, 1-6 or a tile click filter, z show done, r reload, ? keys, q quit.";
@@ -114,6 +118,22 @@ fn team_cfg() -> TeamCfg {
     }
 }
 
+fn rex_snippet() -> ExitCode {
+    let lines = std::env::current_exe()
+        .map_err(|e| format!("could not find the running trellis: {e}"))
+        .and_then(|exe| trellis::snippet::snippet(&exe, Path::new(env!("CARGO_MANIFEST_DIR"))));
+    match lines {
+        Ok(lines) => {
+            print!("{lines}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("trellis rex-snippet: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let RunArgs { demo, select, dir } = match trellis::cli::parse(std::env::args().skip(1)) {
         Ok(Cli::Help) => {
@@ -124,6 +144,7 @@ fn main() -> ExitCode {
             println!("trellis {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Ok(Cli::RexSnippet) => return rex_snippet(),
         Ok(Cli::Run(run)) => run,
         Err(message) => {
             eprintln!("{message}");

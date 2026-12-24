@@ -77,14 +77,15 @@ class Trellis < Formula
     <<~TEXT
       trellis reads projects through beans: brew install --cask hmans/beans/beans
       Starting agents needs Rex (https://www.superlogical.com/rex). To open
-      trellis from Rex, load #{opt_pkgshare}/trellis.lua from your init.lua;
-      see https://github.com/${REPO}#open-trellis-from-rex
+      trellis from Rex, add the lines printed by "trellis rex-snippet" to
+      ~/.config/rex/init.lua; see https://github.com/${REPO}#open-trellis-from-rex
     TEXT
   end
 
   test do
     assert_match "trellis #{version}", shell_output("#{bin}/trellis --version")
     assert_path_exists pkgshare/"fake-agent.sh"
+    assert_match "share/trellis/?.lua", shell_output("#{bin}/trellis rex-snippet")
   end
 end
 EOF

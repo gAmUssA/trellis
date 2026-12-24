@@ -210,6 +210,72 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+/// Load printed init.lua lines with a stand-in for Rex's API that prints the
+/// program the board action runs.
+fn load_snippet(lines: &str) -> String {
+    let probe = format!(
+        "local actions = {{}} \
+         rex = {{ \
+           action = function(a) actions[a.name] = a end, \
+           bind = function() error('the printed lines must not claim a key') end, \
+           block = {{ call = function() return {{}} end }}, \
+           session = {{ new_split = function(o) print(o.layout.block.options.command[1]) end }}, \
+         }}\n{lines}\nactions.trellis_board.run({{ block_id = 'b' }})"
+    );
+    let lua = Command::new("lua").args(["-e", &probe]).output().unwrap();
+    assert!(
+        lua.status.success(),
+        "{lines}\n{}",
+        String::from_utf8_lossy(&lua.stderr)
+    );
+    String::from_utf8(lua.stdout).unwrap().trim().to_string()
+}
+
+fn rex_snippet(bin: &Path) -> String {
+    let out = Command::new(bin).arg("rex-snippet").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn rex_snippet_from_a_checkout_loads_and_opens_this_binary() {
+    let bin = env!("CARGO_BIN_EXE_trellis");
+    assert_eq!(load_snippet(&rex_snippet(Path::new(bin))), bin);
+}
+
+#[test]
+fn rex_snippet_from_homebrew_prints_paths_that_outlive_an_upgrade() {
+    use std::os::unix::fs::symlink;
+    let brew = temp_dir("brew").canonicalize().unwrap();
+    let keg = brew.join("Cellar/trellis/9.9.9");
+    for dir in [
+        keg.join("bin"),
+        keg.join("share/trellis"),
+        brew.join("bin"),
+        brew.join("share"),
+    ] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::copy(env!("CARGO_BIN_EXE_trellis"), keg.join("bin/trellis")).unwrap();
+    let lua = Path::new(env!("CARGO_MANIFEST_DIR")).join("rex/trellis.lua");
+    std::fs::copy(lua, keg.join("share/trellis/trellis.lua")).unwrap();
+    symlink(keg.join("bin/trellis"), brew.join("bin/trellis")).unwrap();
+    symlink(keg.join("share/trellis"), brew.join("share/trellis")).unwrap();
+
+    let linked = rex_snippet(&brew.join("bin/trellis"));
+    let direct = rex_snippet(&keg.join("bin/trellis"));
+    let opens = load_snippet(&linked);
+    std::fs::remove_dir_all(&brew).unwrap();
+
+    assert_eq!(linked, direct);
+    assert!(!linked.contains("Cellar"), "{linked}");
+    assert!(
+        linked.contains(&format!("{}/share/trellis/?.lua", brew.display())),
+        "{linked}"
+    );
+    assert_eq!(Path::new(&opens), brew.join("bin/trellis"));
+}
+
 #[test]
 fn package_packs_the_binary_with_the_lua_and_the_fake_agent() {
     let out = temp_dir("package");

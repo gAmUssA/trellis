@@ -1,7 +1,7 @@
 -- trellis actions for Rex: open the bean board beside the focused pane.
 --
--- Load it from your own ~/.config/rex/init.lua (trellis never edits it). With
--- Homebrew on Apple Silicon:
+-- Load it from your own ~/.config/rex/init.lua (trellis never edits it).
+-- `trellis rex-snippet` prints the lines; with Homebrew on Apple Silicon:
 --
 --   package.path = package.path .. ";/opt/homebrew/share/trellis/?.lua"
 --   require("trellis").setup{
