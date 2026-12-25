@@ -25,6 +25,6 @@
   │  • demo-t7g0  A very lo…         low                   2w │ │ Checklist                                          │
   │  • demo-t8h0  Several p…         deferred              9w │ │                                                    │
   │  ■ BLOCKED  1                                             │ │ ✓ Fixed clock and fixture project                  │
-  └───────────────────────────────────────────────────────────┘ └──────────────────────── 15/24 · ^d ^u · esc closes ┘
+  └ ◆ Milestone 1: read-only board ───────────────────────────┘ └──────────────────────── 15/24 · ^d ^u · esc closes ┘
 
   ↑↓ next bean    ^d ^u scroll    esc close    ⏎ start/jump    ? keys                                         07:00:00

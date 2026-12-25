@@ -40,7 +40,8 @@ pub fn snippet(exe: &Path, source: &Path) -> Result<String, String> {
          package.path = package.path .. {}\n\
          require(\"trellis\").setup{{\n  \
            bin = {},\n  \
-           -- key = \"ctrl+space>b\",   -- optional: a key that opens the board\n\
+           -- key = \"ctrl+space>b\",   -- optional: a key that opens the board\n  \
+           -- tree = true,            -- optional: open in the tree by parent\n\
          }}\n",
         quote(&format!(";{dir}/?.lua")),
         quote(utf8(&found.bin)?),

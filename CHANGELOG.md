@@ -5,6 +5,13 @@
 ### Added
 
 - `trellis rex-snippet` prints the `init.lua` lines that load trellis in Rex, with the paths of the installed copy.
+- The board names the milestone a bean belongs to, even through an epic, where there is room.
+- The board's bottom edge shows the selected bean's path from the top, such as `◆ Milestone 1 › ◇ Agent dispatch`.
+- `--tree`, or `tree = true` in the Rex setup, opens trellis in the tree by parent.
+
+### Changed
+
+- An open bean lists every bean above it instead of only its parent.
 
 ## 0.4.0 — 2026-12-24
 

@@ -31,10 +31,10 @@
 
  ■ DONE ──────────────────────── 3  z ▾
   ✦ Read beans through the CLI
-    c5p0 · feature · ! · 7d
+    c5p0 · feature · ! · 7d · ◆ m1a0
   ✖ Colour codes leak into piped JSON
     c6q0 · bug · 4w
  ▌• Pick the stack
- ▌  c4o0 · task · 6w
+ ▌  c4o0 · task · 6w · ◆ m1a0
 
  ↑↓ select  ⏎ start  ␣ read  ? keys

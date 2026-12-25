@@ -25,6 +25,6 @@
   │  ✦ demo-c5p0  Read beans through…  high                ↑ m1a0     7d    │ │                                      │
   │  ✖ demo-c6q0  Colour codes leak …  normal                         4w    │ │                                      │
   │ ▌• demo-c4o0  Pick the stack       normal              ↑ m1a0     6w    │ │                                      │
-  └─────────────────────────────────────────────────────────────────────────┘ └──────────────────────────────────────┘
+  └ ◆ Milestone 1: read-only board ─────────────────────────────────────────┘ └──────────────────────────────────────┘
 
   ↑↓ select    ⏎ start/jump    ␣ read    t tree    n next waiting    z hide done    ? keys    q quit          07:00:00

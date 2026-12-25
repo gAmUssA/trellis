@@ -211,7 +211,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// Load printed init.lua lines with a stand-in for Rex's API that prints the
-/// program the board action runs.
+/// command the board action runs, without its directory.
 fn load_snippet(lines: &str) -> String {
     let probe = format!(
         "local actions = {{}} \
@@ -219,7 +219,7 @@ fn load_snippet(lines: &str) -> String {
            action = function(a) actions[a.name] = a end, \
            bind = function() error('the printed lines must not claim a key') end, \
            block = {{ call = function() return {{}} end }}, \
-           session = {{ new_split = function(o) print(o.layout.block.options.command[1]) end }}, \
+           session = {{ new_split = function(o) local c = o.layout.block.options.command; c[#c] = nil; print(table.concat(c, ' ')) end }}, \
          }}\n{lines}\nactions.trellis_board.run({{ block_id = 'b' }})"
     );
     let lua = Command::new("lua").args(["-e", &probe]).output().unwrap();
@@ -240,7 +240,10 @@ fn rex_snippet(bin: &Path) -> String {
 #[test]
 fn rex_snippet_from_a_checkout_loads_and_opens_this_binary() {
     let bin = env!("CARGO_BIN_EXE_trellis");
-    assert_eq!(load_snippet(&rex_snippet(Path::new(bin))), bin);
+    let lines = rex_snippet(Path::new(bin));
+    assert_eq!(load_snippet(&lines), bin);
+    let tree = lines.replace("-- tree = true", "tree = true");
+    assert_eq!(load_snippet(&tree), format!("{bin} --tree"));
 }
 
 #[test]

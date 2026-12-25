@@ -249,8 +249,8 @@ fn the_canvas_is_painted_and_ansi_theme_leaves_it_to_the_terminal() {
 #[test]
 fn wide_titles_take_the_blocker_column_when_nothing_is_blocked() {
     let shown = |app: &mut App| {
-        // Wide enough that the parent column stays in both layouts.
-        let (_, row) = row_with(&render_text(app, 160, 30), "demo-t7g0");
+        // Wide enough that the parent and milestone columns stay in both layouts.
+        let (_, row) = row_with(&render_text(app, 170, 30), "demo-t7g0");
         let title = "A very long title that keeps going well past any sensible width";
         (1..=title.len()).rev().find(|&n| row.contains(&title[..n])).unwrap()
     };
@@ -716,4 +716,53 @@ fn the_checklist_column_gives_way_to_parents_when_room_is_short() {
     let (usual, wide) = (header(120), header(160));
     assert!(usual.contains("PARENT") && !usual.contains("CHECK"), "{usual}");
     assert!(wide.contains("PARENT") && wide.contains("CHECK"), "{wide}");
+}
+
+/// The fixture with the epic moved under the milestone: three levels.
+fn nested() -> App {
+    let json = std::fs::read_to_string(fixture("sample.json")).unwrap();
+    let mut beans = parse_beans(&json).unwrap();
+    let epic = beans.iter_mut().find(|b| b.id == "demo-e2b0").unwrap();
+    epic.parent_id = Some("demo-m1a0".into());
+    let mut app = App::new(&project());
+    app.project_path = "~/projects/demo".into();
+    app.apply_load(Ok(beans), NOW - 2);
+    app
+}
+
+#[test]
+fn a_bean_under_an_epic_names_its_milestone_in_the_status_view() {
+    let mut app = nested();
+    assert!(app.select_bean("demo-t0j0"));
+    both("milestone", &mut app);
+    assert_snapshot("milestone_170", &render_text(&mut app, 170, 30));
+    let usual = render_text(&mut app, WIDE.0, WIDE.1);
+    assert!(
+        usual.contains("└ ◆ Milestone 1: read-only board › ◇ Agent dispatch from a card ─"),
+        "{usual}"
+    );
+    assert!(!usual.contains("MILESTONE"), "no room for the column:\n{usual}");
+    let squeezed = render_text(&mut app, 80, 30);
+    assert!(squeezed.contains(" › ◇ Agent dispatch"), "{squeezed}");
+
+    assert!(app.select_bean("demo-t6f0"));
+    let alone = render_text(&mut app, WIDE.0, WIDE.1);
+    assert!(!alone.contains(" › ") && !alone.contains("└ ◆"), "{alone}");
+}
+
+#[test]
+fn an_open_bean_lists_everything_above_it_and_survives_a_cycle() {
+    let mut app = nested();
+    assert!(app.select_bean("demo-t0j0"));
+    press(&mut app, KeyCode::Char(' '));
+    let text = render_text(&mut app, 60, 50);
+    assert!(text.contains("↑ in   ◐ m1a0 Milestone 1: read-only board"), "{text}");
+    assert!(text.contains("       └╴○ e2b0 Agent dispatch from a card"), "{text}");
+
+    let mut beans = app.beans.clone();
+    let top = beans.iter_mut().find(|b| b.id == "demo-m1a0").unwrap();
+    top.parent_id = Some("demo-e2b0".into());
+    app.apply_load(Ok(beans), NOW);
+    let looped = render_text(&mut app, 60, 50);
+    assert_eq!(looped.matches("Agent dispatch from a card").count(), 1, "{looped}");
 }

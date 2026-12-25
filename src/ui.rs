@@ -905,10 +905,31 @@ fn narrow_card(
         }
         meta.push(sep());
         meta.push(Span::styled(card.age.clone(), t.dimmed()));
+        if let Some(m) = &card.milestone {
+            // What the line has left: the title, or the id when a cut title
+            // would not tell one milestone from the next.
+            let room = w.saturating_sub(line_width(&meta) + 3 + AGENT_W);
+            let title = format!("◆ {}", m.title);
+            let id = format!("◆ {}", m.short_id);
+            let text = if room >= MILESTONE_MIN || title.width() <= room {
+                Some(truncate(&title, room))
+            } else {
+                (id.width() <= room).then_some(id)
+            };
+            if let Some(text) = text {
+                meta.push(sep());
+                meta.push(Span::styled(text, t.dimmed()));
+            }
+        }
     }
     let meta = spread(meta, vec![agent_slot(t, agent, now)], w);
     [finish(t, l1, selected, w), finish(t, meta, selected, w)]
 }
+
+/// Room the agent slot and a gap keep at the end of a narrow card's second line.
+const AGENT_W: usize = 3;
+/// Fewest columns worth cutting a milestone's title to.
+const MILESTONE_MIN: usize = 14;
 
 fn nothing_next(app: &App, w: usize) -> String {
     let mut note = String::from("  Nothing up next.");
@@ -1114,10 +1135,17 @@ struct Cols {
     check: usize,
     /// The parent column fits; a board squeezed beside the detail drops it.
     parent: bool,
+    /// Width of the milestone column; 0 when no card is under one, or when
+    /// the title would get too narrow.
+    milestone: usize,
 }
 
 /// Narrowest title column worth keeping the parent column for.
 const TITLE_MIN_WITH_PARENT: usize = 16;
+
+/// Narrowest title column worth keeping the milestone column for.
+const TITLE_MIN_WITH_MILESTONE: usize = 28;
+const MILESTONE_MAX: usize = 24;
 
 fn check_text(done: usize, total: usize) -> String {
     format!("☑ {done}/{total}")
@@ -1166,12 +1194,20 @@ fn cols(app: &App, w: usize) -> Cols {
     };
     let parent = parent_fits(check_w);
     let fixed = base + check_w + if parent { PARENT_W + 2 } else { 0 };
+    let milestone = cards()
+        .filter_map(|c| c.milestone.as_ref())
+        .map(|m| m.title.width().clamp(MILESTONE_MIN, MILESTONE_MAX))
+        .max()
+        .filter(|m| parent && w.saturating_sub(fixed + m + 2) >= TITLE_MIN_WITH_MILESTONE)
+        .unwrap_or(0);
+    let fixed = fixed + if milestone > 0 { milestone + 2 } else { 0 };
     Cols {
         id,
         title: w.saturating_sub(fixed).max(10),
         blocker,
         check,
         parent,
+        milestone,
     }
 }
 
@@ -1189,6 +1225,10 @@ fn wide_header(t: &Theme, c: &Cols, w: usize, tree: bool) -> Line<'static> {
     }
     if c.parent {
         s.push_str(&fit("PARENT", PARENT_W));
+        s.push_str("  ");
+    }
+    if c.milestone > 0 {
+        s.push_str(&fit("MILESTONE", c.milestone));
         s.push_str("  ");
     }
     s.push_str(&fit_right("AGE", AGE_W));
@@ -1311,15 +1351,42 @@ fn wide_card(
         spans.push(Span::styled(fit(&parent, PARENT_W), t.dimmed()));
         spans.push(Span::raw("  "));
     }
+    if c.milestone > 0 {
+        let milestone = card.milestone.as_ref().map_or("", |m| m.title.as_str());
+        spans.push(Span::styled(fit(milestone, c.milestone), t.dimmed()));
+        spans.push(Span::raw("  "));
+    }
     spans.push(Span::styled(fit_right(&card.age, AGE_W), t.dimmed()));
     spans.push(Span::raw(" "));
     spans.push(agent_slot(t, agent, x.now));
     finish(t, spans, selected, x.w)
 }
 
+/// Where the selected bean sits: `◆ Milestone 1 › ◇ Agent dispatch`, at most
+/// `w` columns. None for a bean without a parent.
+fn path_text(app: &App, w: usize) -> Option<String> {
+    let up = app.board.ancestors(app.selection.selected.as_deref()?);
+    if up.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = up.iter().map(|c| format!("{} {}", c.kind.glyph(), c.title)).collect();
+    let full = names.join(" › ");
+    if full.width() <= w {
+        return Some(full);
+    }
+    // Every level keeps an equal share, so the last one is not what gets cut.
+    let share = (w.saturating_sub(3 * (names.len() - 1)) / names.len()).max(4);
+    let cut: Vec<String> = names.iter().map(|n| truncate(n, share)).collect();
+    Some(truncate(&cut.join(" › "), w))
+}
+
 fn board_panel(frame: &mut Frame, area: Rect, app: &mut App, now: i64) {
     let t = app.theme;
     let block = panel(if app.selection.tree { "TREE" } else { "BOARD" }, &t);
+    let block = match path_text(app, (area.width as usize).saturating_sub(4)) {
+        Some(path) => block.title_bottom(Span::styled(format!(" {path} "), t.dimmed())),
+        None => block,
+    };
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height < 2 {
@@ -1629,8 +1696,19 @@ pub fn detail_lines(app: &App, bean: &Bean, w: usize, now: i64) -> Vec<Line<'sta
         round_lines(&mut lines, t, "REX", round, w, now);
     }
     let mut links = vec![];
-    if let Some(p) = &bean.parent_id {
-        links.push(related(t, "↑ in   ", find(p), p, prefix, w));
+    // Every bean above this one, topmost first; the last may be missing.
+    let mut above: Vec<&str> = vec![];
+    let mut next = bean.parent_id.as_deref();
+    while let Some(id) = next.filter(|id| *id != bean.id && !above.contains(id)) {
+        above.push(id);
+        next = find(id).and_then(|b| b.parent_id.as_deref());
+    }
+    for (depth, id) in above.iter().rev().enumerate() {
+        let lead = match depth {
+            0 => "↑ in   ".to_string(),
+            n => format!("       {}└╴", "  ".repeat(n - 1)),
+        };
+        links.push(related(t, &lead, find(id), id, prefix, w));
     }
     for b in &bean.blocked_by {
         let line = related(t, "⛓ after ", find(b), b, prefix, w);

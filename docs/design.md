@@ -61,7 +61,7 @@ Glyphs are single-width (no emoji), so columns line up on every terminal:
 | Type | Glyph | | Mark | Meaning |
 |---|---|---|---|---|
 | milestone | `◆` | | `⛓ 4f2a` | blocked by bean `…-4f2a` |
-| epic | `◇` | | `↑ yeii` | child of `…-yeii` (wide only) |
+| epic | `◇` | | `↑ yeii` | child of `…-yeii` (wide only); the bottom edge names the selected bean's whole path |
 | feature | `✦` | | `!!` / `!` | critical / high priority |
 | bug | `✖` | | agent slot | reserved, 2 cells, right edge |
 | task | `•` | | | |
