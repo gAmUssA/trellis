@@ -17,6 +17,8 @@ pub enum Cli {
 pub struct RunArgs {
     /// Enter runs the stand-in fake agent instead of a team.
     pub demo: bool,
+    /// Open in the tree by parent instead of the status sections.
+    pub tree: bool,
     pub select: Option<String>,
     pub dir: PathBuf,
 }
@@ -26,6 +28,7 @@ pub struct RunArgs {
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     let mut demo = false;
     let mut team = false;
+    let mut tree = false;
     let mut select = None;
     let mut dir = None;
     let mut args = args.into_iter().peekable();
@@ -42,6 +45,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
             "-h" | "--help" => return Ok(Cli::Help),
             "-V" | "--version" => return Ok(Cli::Version),
             "--demo" => demo = true,
+            "--tree" => tree = true,
             // Teams are the default; the flag stays for scripts and old bindings.
             "--team" => team = true,
             "--select" => match args.next() {
@@ -60,6 +64,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli, String> {
     }
     Ok(Cli::Run(RunArgs {
         demo,
+        tree,
         select,
         dir: dir.unwrap_or_else(|| PathBuf::from(".")),
     }))
@@ -76,6 +81,7 @@ mod tests {
     fn args(demo: bool, select: Option<&str>, dir: &str) -> Cli {
         Cli::Run(RunArgs {
             demo,
+            tree: false,
             select: select.map(String::from),
             dir: PathBuf::from(dir),
         })
@@ -96,6 +102,15 @@ mod tests {
         );
         assert_eq!(run(&["-V"]), Ok(Cli::Version));
         assert_eq!(run(&["x", "--help"]), Ok(Cli::Help));
+    }
+
+    #[test]
+    fn tree_opens_the_tree_with_any_other_option() {
+        let Ok(Cli::Run(got)) = run(&["--tree", "--demo", "proj"]) else {
+            panic!("--tree is an option of a run");
+        };
+        assert!(got.tree && got.demo);
+        assert_eq!(got.dir, PathBuf::from("proj"));
     }
 
     #[test]

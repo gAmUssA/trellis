@@ -7,6 +7,7 @@
 --   require("trellis").setup{
 --     bin = "/opt/homebrew/bin/trellis",
 --     key = "ctrl+space>b",          -- optional
+--     tree = true,                   -- optional: open in the tree by parent
 --   }
 --
 -- then run `rex config reload`. Actions: trellis_board (Enter starts an agent
@@ -57,9 +58,12 @@ local function focused_dir(ctx)
   return M.pick_dir(call("pwd", ctx.block_id), call("process", ctx.block_id))
 end
 
-local function open_board(ctx, bin, demo)
+local function open_board(ctx, opts, demo)
   local dir = focused_dir(ctx) or os.getenv("HOME")
-  local command = { bin }
+  local command = { opts.bin or "trellis" }
+  if opts.tree then
+    table.insert(command, "--tree")
+  end
   if demo then
     table.insert(command, "--demo")
   end
@@ -79,14 +83,13 @@ end
 
 function M.setup(opts)
   opts = opts or {}
-  local bin = opts.bin or "trellis"
   rex.action{
     name = "trellis_board",
     title = "trellis: Open Bean Board",
     description = "Open trellis for the focused terminal's beans project; Enter starts an agent team.",
     category = "trellis",
     keywords = "beans board agents team trellis",
-    run = function(ctx) open_board(ctx, bin, false) end,
+    run = function(ctx) open_board(ctx, opts, false) end,
   }
   rex.action{
     name = "trellis_demo",
@@ -94,7 +97,7 @@ function M.setup(opts)
     description = "Open trellis where Enter opens a stand-in agent that calls no model.",
     category = "trellis",
     keywords = "beans board demo fake trellis",
-    run = function(ctx) open_board(ctx, bin, true) end,
+    run = function(ctx) open_board(ctx, opts, true) end,
   }
   -- Kept so bindings made before teams were the default keep working.
   rex.action{
@@ -103,7 +106,7 @@ function M.setup(opts)
     description = "Same as trellis: Open Bean Board.",
     category = "trellis",
     keywords = "beans board agents team trellis",
-    run = function(ctx) open_board(ctx, bin, false) end,
+    run = function(ctx) open_board(ctx, opts, false) end,
   }
   if opts.key ~= nil then
     rex.bind(opts.key, "trellis_board")

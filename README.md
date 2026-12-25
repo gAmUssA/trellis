@@ -63,7 +63,7 @@ trellis draws a truecolor dashboard when the terminal supports it (Rex does);
 | `Tab` / `Shift-Tab` | next / previous section |
 | `Enter` | start agent work for the bean; again: jump to it |
 | `R` | see recorded Rex rounds for this project, including tasks without a bean. Use ↑↓ to scroll and Esc to return |
-| `Space` / `o`, click a card | read the bean: its body as rendered Markdown, with parent, blockers, children and a checklist bar; again (or `Esc`) closes |
+| `Space` / `o`, click a card | read the bean: its body as rendered Markdown, with every bean above it, blockers, children and a checklist bar; again (or `Esc`) closes |
 | `Ctrl-d` / `Ctrl-u`, `PgDn` / `PgUp`, wheel over it | scroll the open bean; `↑` `↓` move to the next bean |
 | `n` | select the next bean whose agent needs you and focus it |
 | `X` `X` | close the selected bean's agent (a team's `down`; its worktree stays), or cancel a team that is still starting and close what it opened |
@@ -82,11 +82,17 @@ Cards with a checklist show how much of it is ticked (`☑ 2/5`); in the bean
 view `- [x]` items read `✓` and struck through, `- [ ]` items `☐`. A click
 only opens a bean: starting an agent stays on Enter.
 Where the board is too narrow for both, the CHECK column gives way to PARENT.
+A bean's milestone shows even when an epic sits between them: in a MILESTONE
+column on a wide board, and after the age on a narrow one (its id, `◆ m1a0`,
+when the title doesn't fit). On a bordered
+board, the bottom edge shows the selected bean's path, such as
+`◆ Milestone 1 › ◇ Agent dispatch`.
 
 The board reloads by itself within a second of any bean file changing.
 trellis takes the mouse for tile and card clicks and the wheel; to select text in its
 pane, hold your terminal's selection modifier (Shift in most terminals).
-`--select BEAN_ID` starts with that bean selected.
+`--select BEAN_ID` starts with that bean selected, and `--tree` starts in the
+tree.
 
 ## Agents
 
@@ -195,6 +201,7 @@ package.path = package.path .. ";/opt/homebrew/share/trellis/?.lua"
 require("trellis").setup{
   bin = "/opt/homebrew/bin/trellis",
   -- key = "ctrl+space>b",   -- optional: a key that opens the board
+  -- tree = true,            -- optional: open in the tree by parent
 }
 ```
 

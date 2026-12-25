@@ -9,7 +9,7 @@
  ▌◆ Milestone 1: read-only board
  ▌  m1a0 · milestone · ! · 6d
   ✦ Sections grouped by what to do ne…
-    f3c0 · feature · 9h
+    f3c0 · feature · 9h · ◆ m1a0
 
  ■ UP NEXT ────────────────────────── 9
   ✖ Board flickers on refresh

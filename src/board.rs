@@ -39,6 +39,13 @@ impl SectionKind {
     }
 }
 
+/// The milestone a card belongs to, directly or through other beans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Milestone {
+    pub short_id: String,
+    pub title: String,
+}
+
 /// One bean as the board shows it. Text is pre-formatted; the view only lays it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
@@ -51,6 +58,8 @@ pub struct Card {
     pub blocker: Option<String>,
     /// Short id of the parent bean, if any.
     pub parent: Option<String>,
+    /// The nearest milestone above it, if any.
+    pub milestone: Option<Milestone>,
     pub age: String,
     /// Status label when it is not one of the known ones (shown so nothing hides).
     pub odd_status: Option<String>,
@@ -165,6 +174,30 @@ impl Board {
             buckets.entry(kind).or_default().push(b);
         }
 
+        // Scrapped beans are off the board, so nothing hangs from them.
+        let on_board: HashMap<&str, &Bean> = beans
+            .iter()
+            .filter(|b| b.status != Status::Scrapped)
+            .map(|b| (b.id.as_str(), b))
+            .collect();
+        let milestone_above = |b: &Bean| {
+            let mut seen = HashSet::from([b.id.as_str()]);
+            let mut next = b.parent_id.as_deref();
+            while let Some(up) = next.and_then(|id| on_board.get(id)) {
+                if !seen.insert(up.id.as_str()) {
+                    return None;
+                }
+                if up.kind == Kind::Milestone {
+                    return Some(Milestone {
+                        short_id: short_id(&up.id, prefix),
+                        title: up.title.clone(),
+                    });
+                }
+                next = up.parent_id.as_deref();
+            }
+            None
+        };
+
         let sections = SectionKind::ORDER
             .iter()
             .map(|&kind| {
@@ -190,6 +223,7 @@ impl Board {
                         priority: b.priority.clone(),
                         blocker: open_blocker(b),
                         parent: b.parent_id.as_deref().map(|p| short_id(p, prefix)),
+                        milestone: milestone_above(b),
                         age: format_age(b.updated_at, now),
                         odd_status: match &b.status {
                             Status::Other(s) => Some(s.clone()),
@@ -201,16 +235,11 @@ impl Board {
                 Section { kind, cards }
             })
             .collect();
-        let on_board: HashSet<&str> = beans
-            .iter()
-            .filter(|b| b.status != Status::Scrapped)
-            .map(|b| b.id.as_str())
-            .collect();
         let parents = beans
             .iter()
-            .filter(|b| on_board.contains(b.id.as_str()))
+            .filter(|b| on_board.contains_key(b.id.as_str()))
             .filter_map(|b| {
-                let p = b.parent_id.as_deref().filter(|p| on_board.contains(p))?;
+                let p = b.parent_id.as_deref().filter(|p| on_board.contains_key(p))?;
                 Some((b.id.clone(), p.to_string()))
             })
             .collect();
@@ -341,6 +370,18 @@ impl Board {
             out.push(p.clone());
         }
         out
+    }
+
+    /// The cards above `id`, topmost first.
+    pub fn ancestors(&self, id: &str) -> Vec<&Card> {
+        let mut up: Vec<&Card> = self
+            .lineage(id)
+            .iter()
+            .skip(1)
+            .filter_map(|a| self.card_of(a).map(|(c, _)| c))
+            .collect();
+        up.reverse();
+        up
     }
 
     /// Ids in screen order for the current view, each with the group it

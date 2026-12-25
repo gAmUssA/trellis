@@ -16,7 +16,7 @@ use trellis::ui;
 
 const USAGE: &str = "trellis — a board for a beans project
 
-Usage: trellis [--demo] [--select BEAN_ID] [PROJECT_DIR]
+Usage: trellis [--demo] [--tree] [--select BEAN_ID] [PROJECT_DIR]
        trellis rex-snippet
 
 PROJECT_DIR defaults to the current directory; trellis looks for .beans.yml
@@ -34,6 +34,7 @@ project inside a git repository; Enter again jumps to it. Settings:
 
 --demo            Enter opens a stand-in agent that calls no model, to try
                   trellis without agents.
+--tree            start in the tree by parent (milestone, epic, task); t switches.
 --select BEAN_ID  start with that bean selected.
 --team            accepted for older bindings; teams are the default.
 
@@ -135,7 +136,12 @@ fn rex_snippet() -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let RunArgs { demo, select, dir } = match trellis::cli::parse(std::env::args().skip(1)) {
+    let RunArgs {
+        demo,
+        tree,
+        select,
+        dir,
+    } = match trellis::cli::parse(std::env::args().skip(1)) {
         Ok(Cli::Help) => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -168,7 +174,7 @@ fn main() -> ExitCode {
         restore_hook(info);
     }));
     set_mouse(true);
-    let result = run(&mut terminal, &dir, (!demo).then(team_cfg), select);
+    let result = run(&mut terminal, &dir, (!demo).then(team_cfg), tree, select);
     set_mouse(false);
     ratatui::restore();
     match result {
@@ -184,6 +190,7 @@ fn run(
     terminal: &mut ratatui::DefaultTerminal,
     dir: &Path,
     team: Option<TeamCfg>,
+    tree: bool,
     mut select: Option<String>,
 ) -> std::io::Result<()> {
     let theme = trellis::theme::Theme::detect();
@@ -195,6 +202,7 @@ fn run(
         };
         app.theme = theme;
         app.tz_offset = tz_offset;
+        app.selection.tree = tree;
         (app, src)
     };
     let (mut app, mut source) = open(dir);
