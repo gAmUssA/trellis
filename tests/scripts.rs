@@ -259,7 +259,14 @@ fn rex_snippet_from_homebrew_prints_paths_that_outlive_an_upgrade() {
     ] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    std::fs::copy(env!("CARGO_BIN_EXE_trellis"), keg.join("bin/trellis")).unwrap();
+    // Copied by a child: a fork on another test thread could otherwise hold the
+    // copy open for writing, and Linux would refuse to run it.
+    let copied = Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_trellis"))
+        .arg(keg.join("bin/trellis"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
     let lua = Path::new(env!("CARGO_MANIFEST_DIR")).join("rex/trellis.lua");
     std::fs::copy(lua, keg.join("share/trellis/trellis.lua")).unwrap();
     symlink(keg.join("bin/trellis"), brew.join("bin/trellis")).unwrap();

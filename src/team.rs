@@ -618,6 +618,20 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Write an executable from a child process. Were it open for writing here,
+    /// a fork on another test thread could keep it open, and Linux would then
+    /// refuse to run it (`Text file busy`).
+    fn write_program(path: &Path, text: &str) {
+        let mut sh = Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut sh.stdin.take().unwrap(), text.as_bytes()).unwrap();
+        assert!(sh.wait().unwrap().success(), "could not write {}", path.display());
+    }
     use std::sync::Mutex;
 
     #[test]
@@ -730,12 +744,10 @@ mod tests {
 
     /// A lead script in its own temp home: `body` runs for every call.
     fn script_lead(tag: &str, body: &str) -> CliTeam {
-        use std::os::unix::fs::PermissionsExt;
         let home = std::env::temp_dir().join(format!("trellis-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let bin = home.join("lead.sh");
-        std::fs::write(&bin, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&bin, &format!("#!/bin/sh\n{body}\n"));
         CliTeam {
             bin,
             home,
@@ -854,16 +866,13 @@ esac"#
 
     #[test]
     fn safe_mode_asks_the_lead_to_keep_the_agent_s_prompts() {
-        use std::os::unix::fs::PermissionsExt;
         let home = std::env::temp_dir().join(format!("trellis-safe-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let bin = home.join("lead.sh");
-        std::fs::write(
+        write_program(
             &bin,
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$REX_TEAM_HOME/calls\"\necho '{\"block\":\"block:w\"}'\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         for safe in [true, false] {
             let lead = CliTeam {
                 bin: bin.clone(),
